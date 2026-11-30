@@ -274,6 +274,14 @@ val check : t -> uri:string -> analysis option
 val analysis : t -> uri:string -> analysis option
 (** The analysis stored for [uri], without doing any work. *)
 
+val parsed_snapshot : t -> uri:string -> snapshot option
+(** [parsed_snapshot t ~uri] is {!snapshot}, unless the last analysis met a
+    syntax error: then it is the snapshot of the last analysis of [uri] whose
+    text parsed, when there was one. A statement being typed does not parse,
+    and recovery drops the item that holds it, so the latest snapshot has no
+    local scope there. The one from before the edit still has it. Like
+    {!snapshot} it does no work of its own. *)
+
 val snapshot : t -> uri:string -> snapshot option
 (** [snapshot t ~uri] is the index, the resolver, the typed facts and the
     architecture the last analysis of [uri] built, or [None] when no analysis

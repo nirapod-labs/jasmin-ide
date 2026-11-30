@@ -67,6 +67,9 @@ type analysis = {
 type t = {
   documents : (string, Document.t) Hashtbl.t;
   analyses : (string, analysis) Hashtbl.t;
+  parsed_snapshots : (string, snapshot) Hashtbl.t;
+      (* The snapshot of the last analysis whose text parsed without an
+         error, for each document. *)
   resolutions : (string, Resolve.t) Hashtbl.t;
       (* The resolution of an entry file, found by that file's normalised
          path. A resolution is what the navigation answers read, and building
@@ -109,6 +112,7 @@ let create ?(check = adapter_check) ?(context = Context.of_file) () =
   {
     documents = Hashtbl.create 16;
     analyses = Hashtbl.create 16;
+    parsed_snapshots = Hashtbl.create 16;
     resolutions = Hashtbl.create 16;
     parsed = Resolve.cache ();
     root = None;
@@ -129,7 +133,10 @@ let create ?(check = adapter_check) ?(context = Context.of_file) () =
    A resolution is built from the same two, and from the text of every file
    it reads, so it is dropped with them. *)
 let forget_resolutions t = Hashtbl.reset t.resolutions
-let forget_analyses t = Hashtbl.reset t.analyses
+
+let forget_analyses t =
+  Hashtbl.reset t.analyses;
+  Hashtbl.reset t.parsed_snapshots
 
 (* The project file fills what it sets and leaves the base in place. A value
    the adapter does not know never becomes a setting: [Project] stores the
@@ -319,6 +326,7 @@ let change_document t ~uri ~version ~text =
 
 let close_document t ~uri =
   Hashtbl.reset t.resolutions;
+  Hashtbl.remove t.parsed_snapshots (key_of uri);
   Hashtbl.remove t.documents (key_of uri)
 
 let document t ~uri =
@@ -368,6 +376,19 @@ let snapshot t ~uri =
   Option.map
     (fun (analysis : analysis) -> analysis.snapshot)
     (Hashtbl.find_opt t.analyses (key_of uri))
+
+let parsed_snapshot t ~uri =
+  match Hashtbl.find_opt t.analyses (key_of uri) with
+  | Some analysis
+    when List.exists
+           (fun (diagnostic : Jide_lang.Diagnostic.t) ->
+             diagnostic.code = Some "parse")
+           analysis.diagnostics -> (
+      match Hashtbl.find_opt t.parsed_snapshots (key_of uri) with
+      | Some snapshot -> Some snapshot
+      | None -> Some analysis.snapshot)
+  | Some analysis -> Some analysis.snapshot
+  | None -> None
 
 let context t ~uri =
   Option.map (fun (analysis : analysis) -> analysis.context) (analysis t ~uri)
@@ -779,5 +800,12 @@ let check t ~uri =
       | _ ->
           let analysis = analyse t ~uri document key in
           Hashtbl.replace t.analyses (key_of uri) analysis;
+          if
+            not
+              (List.exists
+                 (fun (diagnostic : Jide_lang.Diagnostic.t) ->
+                   diagnostic.code = Some "parse")
+                 analysis.diagnostics)
+          then Hashtbl.replace t.parsed_snapshots (key_of uri) analysis.snapshot;
           t.analysis_count <- t.analysis_count + 1;
           Some analysis)

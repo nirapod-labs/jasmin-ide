@@ -115,7 +115,7 @@ let serve () =
       (Jide_engine.Engine.document engine ~uri)
   in
   let completion ~uri ~byte =
-    match Jide_engine.Engine.snapshot engine ~uri with
+    match Jide_engine.Engine.parsed_snapshot engine ~uri with
     | Some snapshot ->
         Some
           (completion_of
@@ -125,7 +125,7 @@ let serve () =
     | None -> None
   in
   let signature_help ~uri ~byte =
-    match Jide_engine.Engine.snapshot engine ~uri with
+    match Jide_engine.Engine.parsed_snapshot engine ~uri with
     | Some snapshot ->
         Option.map signature_help_of
           (Jide_engine.Complete.signature_help ?text:(current_text ~uri)
