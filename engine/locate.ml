@@ -483,7 +483,7 @@ let with_snapshot (engine : Engine.t) ~uri ~position f =
       Some
         (f
            (coordinates_of snapshot document)
-           (Document.byte_of_position document position)
+           (Document.name_byte_of_position document position)
            snapshot)
   | _ -> None
 

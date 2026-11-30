@@ -68,6 +68,15 @@ let lines t = t.lines
 let byte_of_position t position =
   Jide_lang.Line_index.byte_of_position t.lines position
 
+let is_name_char = function
+  | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_' -> true
+  | _ -> false
+
+let name_byte_of_position t position =
+  let byte = byte_of_position t position in
+  let at i = i >= 0 && i < String.length t.text && is_name_char t.text.[i] in
+  if (not (at byte)) && at (byte - 1) then byte - 1 else byte
+
 let position_of_byte t byte = Jide_lang.Line_index.position_of_byte t.lines byte
 
 let span_of_bytes t ~start_byte ~end_byte =

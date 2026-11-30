@@ -610,8 +610,9 @@ let editing_answer ?(snapshot = false) t (request : Jsonrpc.Request.t) ~feature
 (* The same, for the requests that name a position. The document's line
    index clamps a position past the end of the file to the end of the file,
    so only a position that cannot exist at all is refused. *)
-let editing_answer_at_position ?snapshot t (request : Jsonrpc.Request.t)
-    ~feature ~uri ~(position : Lsp.Types.Position.t) ~empty answer =
+let editing_answer_at_position ?snapshot ?(on_name = false) t
+    (request : Jsonrpc.Request.t) ~feature ~uri
+    ~(position : Lsp.Types.Position.t) ~empty answer =
   if position.line < 0 || position.character < 0 then
     [
       reply_error request.id
@@ -620,10 +621,14 @@ let editing_answer_at_position ?snapshot t (request : Jsonrpc.Request.t)
     ]
   else
     editing_answer ?snapshot t request ~feature ~uri ~empty (fun document ->
+        let position =
+          Jide_lang.Position.make ~line:position.line
+            ~character:position.character
+        in
         let byte =
-          Jide_engine.Document.byte_of_position document
-            (Jide_lang.Position.make ~line:position.line
-               ~character:position.character)
+          if on_name then
+            Jide_engine.Document.name_byte_of_position document position
+          else Jide_engine.Document.byte_of_position document position
         in
         answer document byte)
 
@@ -656,8 +661,8 @@ let answer_signature_help t (request : Jsonrpc.Request.t)
 let answer_prepare_rename t (request : Jsonrpc.Request.t)
     (params : Lsp.Types.PrepareRenameParams.t) =
   let uri = uri_of_text_document params.textDocument in
-  editing_answer_at_position t request ~feature:"prepare rename" ~uri
-    ~position:params.position ~empty:(Answer `Null) (fun document byte ->
+  editing_answer_at_position ~on_name:true t request ~feature:"prepare rename"
+    ~uri ~position:params.position ~empty:(Answer `Null) (fun document byte ->
       match Features.prepare_rename t.features ~uri ~byte with
       | Some (Ok span) ->
           Answer
@@ -678,7 +683,7 @@ let answer_rename t (request : Jsonrpc.Request.t)
         "rename: newName must be one name, with nothing blank in it";
     ]
   else
-    editing_answer_at_position t request ~feature:"rename" ~uri
+    editing_answer_at_position ~on_name:true t request ~feature:"rename" ~uri
       ~position:params.position
       ~empty:(Refused ("rename: the document is not open: " ^ uri))
       (fun _document byte ->
@@ -708,8 +713,8 @@ let answer_workspace_symbol t (request : Jsonrpc.Request.t)
 let answer_document_highlight t (request : Jsonrpc.Request.t)
     (params : Lsp.Types.DocumentHighlightParams.t) =
   let uri = uri_of_text_document params.textDocument in
-  editing_answer_at_position t request ~feature:"document highlight" ~uri
-    ~position:params.position
+  editing_answer_at_position ~on_name:true t request
+    ~feature:"document highlight" ~uri ~position:params.position
     ~empty:(Answer (`List []))
     (fun document byte ->
       match Features.highlights t.features ~uri ~byte with

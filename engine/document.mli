@@ -61,6 +61,13 @@ val lines : t -> Jide_lang.Line_index.t
 val byte_of_position : t -> Jide_lang.Position.t -> int
 (** [byte_of_position document position] is the byte offset of [position]. *)
 
+val name_byte_of_position : t -> Jide_lang.Position.t -> int
+(** [name_byte_of_position t position] is {!byte_of_position}, except that a
+    cursor just after a name, with no name character under it, is taken to
+    be on that name. An editor's cursor sits there when a name has just been
+    typed, and go to definition, hover, references, highlights and rename all
+    mean the name it touches. *)
+
 val position_of_byte : t -> int -> Jide_lang.Position.t
 (** [position_of_byte document byte] is the UTF-16 position of [byte]. *)
 
