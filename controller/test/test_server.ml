@@ -686,7 +686,7 @@ let test_a_required_file_is_published_against_its_own_uri () =
         text = included_text;
         diagnostics =
           [
-            Jide_lang.Diagnostic.make ~code:"typing"
+            Jide_lang.Diagnostic.make ~code:Jide_lang.Code.type_error
               ~severity:Jide_lang.Diagnostic.Error
               (Jide_lang.Span.make ~start_byte:8 ~end_byte:18)
               "unknown variable: `MLKEM_NOPE'";

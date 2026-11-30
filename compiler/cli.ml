@@ -69,7 +69,8 @@ let ordered ~text ~(own : string list) (diagnostics : Diagnostic.t list)
   in
   let syntax =
     List.exists
-      (fun (diagnostic : Diagnostic.t) -> diagnostic.code = Some "parse")
+      (fun (diagnostic : Diagnostic.t) ->
+        Diagnostic.is_parse_failure diagnostic)
       errors
   in
   let first =

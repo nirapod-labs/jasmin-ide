@@ -395,7 +395,7 @@ let parsed_snapshot t ~uri =
   | Some analysis
     when List.exists
            (fun (diagnostic : Jide_lang.Diagnostic.t) ->
-             diagnostic.code = Some "parse")
+             Jide_lang.Diagnostic.is_parse_failure diagnostic)
            analysis.diagnostics -> (
       match Hashtbl.find_opt t.parsed_snapshots (key_of uri) with
       | Some snapshot -> Some snapshot
@@ -436,17 +436,14 @@ let max_bytes = 8 * 1024 * 1024
 let blank_span = Jide_lang.Span.make ~start_byte:0 ~end_byte:0
 
 let internal_diagnostic message =
-  Jide_lang.Diagnostic.make ~code:"internal"
+  Jide_lang.Diagnostic.make ~code:Jide_lang.Code.analysis_failed
     ~severity:Jide_lang.Diagnostic.Error blank_span message
 
 let size_diagnostic =
-  Jide_lang.Diagnostic.make ~code:"size" ~severity:Jide_lang.Diagnostic.Error
-    blank_span
+  Jide_lang.Diagnostic.make ~code:Jide_lang.Code.file_too_large
+    ~severity:Jide_lang.Diagnostic.Error blank_span
     (Printf.sprintf
        "the document is larger than %d bytes, so it is not analysed" max_bytes)
-
-let shift_span ~bom (span : Jide_lang.Span.t) =
-  if bom = 0 then span else Jide_lang.Span.shift span bom
 
 (* A warning carries a line number starting at 1 and byte columns counted
    from the start of that line, as the compiler prints them. The line index
@@ -467,7 +464,7 @@ let warning_span ~(text : string) ~bom (warning : Jide_jasmin.Warnings.t) =
       bom
 
 let diagnostic_of_warning ~text ~bom (warning : Jide_jasmin.Warnings.t) =
-  Jide_lang.Diagnostic.make ~code:"warning"
+  Jide_lang.Diagnostic.make ~code:warning.Jide_jasmin.Warnings.code
     ~severity:Jide_lang.Diagnostic.Warning
     (warning_span ~text ~bom warning)
     warning.Jide_jasmin.Warnings.message
@@ -483,13 +480,7 @@ let compare_diagnostics a b =
   | order -> order
 
 let shift_diagnostic ~bom (diagnostic : Jide_lang.Diagnostic.t) =
-  if bom = 0 then diagnostic
-  else
-    {
-      diagnostic with
-      Jide_lang.Diagnostic.span =
-        shift_span ~bom diagnostic.Jide_lang.Diagnostic.span;
-    }
+  Jide_lang.Diagnostic.shift diagnostic bom
 
 let diagnostics_of_check ?(bom = 0) ~file ~text
     (result : Jide_jasmin.Adapter.check_result) =
@@ -950,7 +941,7 @@ let check t ~uri =
             not
               (List.exists
                  (fun (diagnostic : Jide_lang.Diagnostic.t) ->
-                   diagnostic.code = Some "parse")
+                   Jide_lang.Diagnostic.is_parse_failure diagnostic)
                  analysis.diagnostics)
           then Hashtbl.replace t.parsed_snapshots (key_of uri) analysis.snapshot;
           t.analysis_count <- t.analysis_count + 1;

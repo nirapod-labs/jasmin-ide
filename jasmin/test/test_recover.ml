@@ -116,10 +116,11 @@ let index_of haystack needle =
   in
   loop 0
 
-(** True when the diagnostic list has one whose code is [code]. *)
-let reports parsed code =
+(** True when the diagnostic list has one found by [stage]. *)
+let reports parsed stage =
   List.exists
-    (fun (diagnostic : Jide_lang.Diagnostic.t) -> diagnostic.code = Some code)
+    (fun (diagnostic : Jide_lang.Diagnostic.t) ->
+      Jide_lang.Diagnostic.stage diagnostic = Some stage)
     (Jide_jasmin.Parse.diagnostics parsed)
 
 (** True when the first diagnostic the recovering parse reports is the one
@@ -286,7 +287,8 @@ let test_first_error_is_the_compilers () =
           check (label ^ ": same span") (same_span expected actual);
           check (label ^ ": same message") (expected.message = actual.message);
           check (label ^ ": same code")
-            (expected.code = actual.code && expected.code = Some "parse");
+            (expected.code = actual.code
+            && Jide_lang.Diagnostic.stage expected = Some Jide_lang.Code.Parse);
           check
             (label ^ ": one diagnostic per dropped item, and the first")
             (List.length (Jide_jasmin.Parse.diagnostics parsed)
@@ -738,8 +740,10 @@ let test_size_policy () =
     (List.length (Jide_jasmin.Parse.diagnostics parsed) = 1);
   check "size: nothing parsed" (Jide_jasmin.Parse.items parsed = []);
   check "size: no recovery ran" (recoveries parsed = 0);
-  check "size: the code is the policy's own" (reports parsed "size");
-  check "size: it is not a syntax error" (not (reports parsed "parse"));
+  check "size: the code is the policy's own"
+    (reports parsed Jide_lang.Code.Size);
+  check "size: it is not a syntax error"
+    (not (reports parsed Jide_lang.Code.Parse));
   check "size: the span points at no byte"
     (match Jide_jasmin.Parse.diagnostics parsed with
     | [ diagnostic ] ->
@@ -764,13 +768,14 @@ let test_size_policy () =
 let test_token_cap_boundary () =
   let at_cap = parse (String.make Jide_jasmin.Scan.max_tokens '}') in
   check "tokens: the bound admits exactly its own count"
-    (not (reports at_cap "size"));
+    (not (reports at_cap Jide_lang.Code.Size));
   let over = parse (String.make (Jide_jasmin.Scan.max_tokens + 1) '}') in
-  check "tokens: one over the bound is refused" (reports over "size");
+  check "tokens: one over the bound is refused"
+    (reports over Jide_lang.Code.Size);
   let refusal =
     List.filter
       (fun (diagnostic : Jide_lang.Diagnostic.t) ->
-        diagnostic.code = Some "size")
+        Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Size)
       (Jide_jasmin.Parse.diagnostics over)
   in
   check "tokens: the refusal is one diagnostic" (List.length refusal = 1);
@@ -790,7 +795,8 @@ let test_token_cap_boundary () =
 let test_token_cap () =
   let text = String.make (2 * 1024 * 1024) '}' in
   let parsed = parse text in
-  check "tokens: the dense buffer is refused" (reports parsed "size");
+  check "tokens: the dense buffer is refused"
+    (reports parsed Jide_lang.Code.Size);
   check "tokens: nothing parsed" (Jide_jasmin.Parse.items parsed = []);
   check "tokens: no recovery ran" (recoveries parsed = 0);
   (* A dense buffer under the cap is still handled: this is the shape that

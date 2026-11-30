@@ -285,25 +285,54 @@ let span_containment_and_merging () =
 
 let diagnostic_fields () =
   let place = span 3 7 in
-  let related = [ (span 10 12, "declared here") ] in
+  let related =
+    [
+      {
+        Diagnostic.place = Diagnostic.Here (span 10 12);
+        message = "declared here";
+      };
+      {
+        Diagnostic.place =
+          Diagnostic.Elsewhere
+            {
+              uri = "file:///lib.jinc";
+              start = Position.make ~line:2 ~character:4;
+              stop = Position.make ~line:2 ~character:9;
+            };
+        message = "first declared here";
+      };
+    ]
+  in
   let diagnostic =
-    Diagnostic.make ~code:"unused-variable" ~source:"jasminc" ~related
+    Diagnostic.make ~code:Code.unused_variable ~related
       ~severity:Diagnostic.Warning place "unused variable"
   in
   check_span "span" place diagnostic.span;
   check_bool "severity" (diagnostic.severity = Diagnostic.Warning);
   check_string "message" "unused variable" diagnostic.message;
-  check_bool "code" (diagnostic.code = Some "unused-variable");
-  check_string "source" "jasminc" diagnostic.source;
-  check_int "related count" 1 (List.length diagnostic.related);
+  check_bool "code" (Diagnostic.code_name diagnostic = Some "unused-variable");
+  check_string "the source comes from the code" "jasmin" diagnostic.source;
+  check_bool "the tags come from the code"
+    (diagnostic.tags = [ Code.Unnecessary ]);
+  check_int "related count" 2 (List.length diagnostic.related);
   (match diagnostic.related with
-  | [ (place, message) ] ->
-      check_span "related span" (span 10 12) place;
-      check_string "related message" "declared here" message
-  | _ -> fail "related should hold one entry");
+  | [
+   { place = Diagnostic.Here here; message = first };
+   { place = Diagnostic.Elsewhere { uri; start; stop }; message = second };
+  ] ->
+      check_span "related span" (span 10 12) here;
+      check_string "related message" "declared here" first;
+      check_string "related uri" "file:///lib.jinc" uri;
+      check_bool "related start"
+        (Position.compare start (Position.make ~line:2 ~character:4) = 0);
+      check_bool "related end"
+        (Position.compare stop (Position.make ~line:2 ~character:9) = 0);
+      check_string "second message" "first declared here" second
+  | _ -> fail "related should hold a place here and a place elsewhere");
   let bare = Diagnostic.make ~severity:Diagnostic.Error place "boom" in
   check_bool "code defaults to none" (bare.code = None);
   check_string "source has a default" "jasmin" bare.source;
+  check_bool "tags default to none" (bare.tags = []);
   check_int "related defaults to empty" 0 (List.length bare.related);
   check_bool "severities differ" (Diagnostic.Error <> Diagnostic.Warning);
   check_bool "information differs" (Diagnostic.Information <> Diagnostic.Hint);
@@ -314,6 +343,136 @@ let diagnostic_fields () =
   check_int "order by start" (-1) (Diagnostic.compare second later);
   let same = Diagnostic.make ~severity:Diagnostic.Hint (span 0 1) "a" in
   check_int "same place and message" 0 (Diagnostic.compare first same)
+
+let diagnostic_overrides () =
+  let place = span 0 1 in
+  let server =
+    Diagnostic.make ~code:Code.unknown_variable ~source:Code.Server
+      ~severity:Diagnostic.Error place "unknown variable: `x`"
+  in
+  check_string "an explicit source wins over the code's" "jasmin-lsp"
+    server.source;
+  let compiler =
+    Diagnostic.make ~code:Code.unknown_variable ~severity:Diagnostic.Error place
+      "unknown variable: `x`"
+  in
+  check_string "the code's own source is the compiler's" "jasmin"
+    compiler.source;
+  check_string "reported_by_server changes the source" "jasmin-lsp"
+    (Diagnostic.reported_by_server compiler).source;
+  check_bool "reported_by_server keeps the code"
+    (Diagnostic.code_name (Diagnostic.reported_by_server compiler)
+    = Some "unknown-variable");
+  let untagged =
+    Diagnostic.make ~code:Code.unused_variable ~tags:[ Code.Deprecated ]
+      ~severity:Diagnostic.Warning place "unused variable"
+  in
+  check_bool "explicit tags win over the code's"
+    (untagged.tags = [ Code.Deprecated ]);
+  let shifted =
+    Diagnostic.shift
+      (Diagnostic.make ~code:Code.duplicate_function
+         ~related:
+           [
+             { Diagnostic.place = Diagnostic.Here (span 2 3); message = "here" };
+             {
+               Diagnostic.place =
+                 Diagnostic.Elsewhere
+                   {
+                     uri = "file:///a";
+                     start = Position.make ~line:0 ~character:0;
+                     stop = Position.make ~line:0 ~character:1;
+                   };
+               message = "there";
+             };
+           ]
+         ~severity:Diagnostic.Error (span 5 8) "duplicate")
+      3
+  in
+  check_span "shift moves the span" (span 8 11) shifted.span;
+  match shifted.related with
+  | [
+   { place = Diagnostic.Here moved; _ };
+   { place = Diagnostic.Elsewhere { start; _ }; _ };
+  ] ->
+      check_span "shift moves a place in the same file" (span 5 6) moved;
+      check_int "shift leaves a place in another file alone" 0 start.line
+  | _ -> fail "shift changed the number of related places"
+
+let is_parse_failure () =
+  let make code =
+    Diagnostic.make ~code ~severity:Diagnostic.Error (span 0 1) "x"
+  in
+  check_bool "a syntax error is a parse failure"
+    (Diagnostic.is_parse_failure (make Code.syntax_error));
+  check_bool "a dropped item is a parse failure"
+    (Diagnostic.is_parse_failure (make Code.unparsed_item));
+  List.iter
+    (fun code ->
+      if Code.stage code <> Code.Parse then
+        check_bool
+          (Code.name code ^ " is not a parse failure")
+          (not (Diagnostic.is_parse_failure (make code))))
+    Code.all;
+  check_bool "a diagnostic without a code is not a parse failure"
+    (not
+       (Diagnostic.is_parse_failure
+          (Diagnostic.make ~severity:Diagnostic.Error (span 0 1) "x")))
+
+let code_registry () =
+  let names = List.map Code.name Code.all in
+  check_bool "there are codes" (names <> []);
+  check_int "every code is listed once" (List.length names)
+    (List.length (List.sort_uniq String.compare names));
+  let kebab name =
+    name <> ""
+    && name.[0] <> '-'
+    && name.[String.length name - 1] <> '-'
+    && String.for_all
+         (fun c -> (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '-')
+         name
+  in
+  List.iter
+    (fun code ->
+      check_bool (Code.name code ^ " is kebab case") (kebab (Code.name code)))
+    Code.all;
+  check_bool "of_name finds a code"
+    (Code.of_name "unknown-variable" = Some Code.unknown_variable);
+  check_bool "of_name refuses a name that is not a code"
+    (Code.of_name "no-such-code" = None);
+  check_string "the link names the heading"
+    "https://github.com/nirapod-labs/jasmin-ide/blob/main/docs/diagnostics.md#unknown-variable"
+    (Code.href Code.unknown_variable);
+  check_string "a compiler code reports as jasmin" "jasmin"
+    (Code.source_name (Code.source Code.unknown_variable));
+  check_string "a server code reports as jasmin-lsp" "jasmin-lsp"
+    (Code.source_name (Code.source Code.unparsed_item));
+  check_string "the stage word of a syntax error" "parse"
+    (Code.stage_name (Code.stage Code.syntax_error));
+  check_string "the stage word of a typing error" "typing"
+    (Code.stage_name (Code.stage Code.unknown_variable));
+  check_string "the stage word of a warning" "warning"
+    (Code.stage_name (Code.stage Code.unused_variable));
+  check_bool "an unused variable is drawn faded"
+    (Code.tags Code.unused_variable = [ Code.Unnecessary ]);
+  check_bool "a deprecated feature is drawn struck through"
+    (Code.tags Code.deprecated_syntax = [ Code.Deprecated ]
+    && Code.tags Code.deprecated_intrinsic = [ Code.Deprecated ]
+    && Code.tags Code.deprecated_feature = [ Code.Deprecated ]);
+  List.iter
+    (fun code ->
+      let tagged = Code.tags code <> [] in
+      let expected =
+        List.mem code
+          [
+            Code.unused_variable;
+            Code.deprecated_syntax;
+            Code.deprecated_intrinsic;
+            Code.deprecated_feature;
+          ]
+      in
+      check_bool (Code.name code ^ " has the tags it should") (tagged = expected))
+    Code.all
 
 let file_uri_with_spaces () =
   let uri = Uri.of_string "file:///tmp/a%20b/c" in
@@ -458,6 +617,9 @@ let () =
   test "non-ASCII in a comment and in a string" non_ascii_in_comment_and_string;
   test "span containment and merging" span_containment_and_merging;
   test "diagnostic fields" diagnostic_fields;
+  test "diagnostic overrides" diagnostic_overrides;
+  test "parse failures" is_parse_failure;
+  test "code registry" code_registry;
   test "file URI with spaces" file_uri_with_spaces;
   test "file URI with non-ASCII" file_uri_with_non_ascii;
   test "file URI with a bad escape" file_uri_with_a_bad_escape;

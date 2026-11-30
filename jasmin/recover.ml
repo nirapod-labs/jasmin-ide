@@ -133,7 +133,7 @@ let diagnostic_of_dropped = function
             | Item -> "an item"
             | kind -> Printf.sprintf "this %s" (kind_name kind))
       in
-      Jide_lang.Diagnostic.make ~code:"parse" ~source:"jasmin"
+      Jide_lang.Diagnostic.make ~code:Jide_lang.Code.unparsed_item
         ~severity:Jide_lang.Diagnostic.Error at
         (what ^ " could not be parsed and is not in the tree")
 

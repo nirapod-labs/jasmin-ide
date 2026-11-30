@@ -21,6 +21,7 @@ type problem = {
   span : Jide_lang.Span.t;
   message : string;
   severity : Jide_lang.Diagnostic.severity;
+  code : Jide_lang.Code.t;
 }
 
 type loaded = {
@@ -229,9 +230,10 @@ let is_identifier name =
 let parse ?path text =
   let bom, body = strip_bom text in
   let problems = ref [] in
-  let report severity (span : Jide_lang.Span.t) message =
+  let report severity code (span : Jide_lang.Span.t) message =
     problems :=
-      { span = Jide_lang.Span.shift span bom; message; severity } :: !problems
+      { span = Jide_lang.Span.shift span bom; message; severity; code }
+      :: !problems
   in
   let error = report Jide_lang.Diagnostic.Error in
   let warning = report Jide_lang.Diagnostic.Warning in
@@ -240,16 +242,18 @@ let parse ?path text =
   let folder (value : Jsonc.t) ~what =
     match value.value with
     | Jsonc.String "" ->
-        error value.span (what ^ " needs a folder");
+        error Jide_lang.Code.invalid_project_value value.span
+          (what ^ " needs a folder");
         None
     | Jsonc.String written ->
         let resolved = resolve ~directory written in
         if on_disk && not (is_directory resolved) then (
-          error value.span (Printf.sprintf "`%s` is not a folder" written);
+          error Jide_lang.Code.missing_project_path value.span
+            (Printf.sprintf "`%s` is not a folder" written);
           None)
         else Some resolved
     | other ->
-        error value.span
+        error Jide_lang.Code.invalid_project_value value.span
           (Printf.sprintf "%s takes a folder as a string, not %s" what
              (Jsonc.kind other));
         None
@@ -260,7 +264,7 @@ let parse ?path text =
       | Jsonc.String _ -> [ value ]
       | Jsonc.Array items -> items
       | other ->
-          error value.span
+          error Jide_lang.Code.invalid_project_value value.span
             (Printf.sprintf
                "`entry` takes a file pattern or a list of patterns, not %s"
                (Jsonc.kind other));
@@ -276,7 +280,8 @@ let parse ?path text =
       (fun acc (pattern : Jsonc.t) ->
         match pattern.value with
         | Jsonc.String "" ->
-            error pattern.span "an entry pattern can't be empty";
+            error Jide_lang.Code.invalid_project_value pattern.span
+              "an entry pattern can't be empty";
             acc
         | Jsonc.String written when is_glob written -> (
             match directory with
@@ -288,7 +293,7 @@ let parse ?path text =
                     (Lazy.force files)
                 with
                 | [] ->
-                    warning pattern.span
+                    warning Jide_lang.Code.missing_project_path pattern.span
                       (Printf.sprintf "`%s` matches no file" written);
                     acc
                 | matched ->
@@ -300,12 +305,12 @@ let parse ?path text =
         | Jsonc.String written ->
             let resolved = resolve ~directory written in
             if on_disk && not (Sys.file_exists resolved) then (
-              error pattern.span
+              error Jide_lang.Code.missing_project_path pattern.span
                 (Printf.sprintf "the entry file `%s` does not exist" written);
               acc)
             else acc @ [ resolved ]
         | other ->
-            error pattern.span
+            error Jide_lang.Code.invalid_project_value pattern.span
               (Printf.sprintf "each item of `entry` is a file pattern, not %s"
                  (Jsonc.kind other));
             acc)
@@ -320,14 +325,15 @@ let parse ?path text =
         List.fold_left
           (fun acc { Jsonc.key; key_span; member } ->
             if not (is_identifier key) then (
-              error key_span
+              error Jide_lang.Code.invalid_project_value key_span
                 (Printf.sprintf
                    "`%s` can't follow `from` in a require. A name is letters, \
                     digits and `_`, and doesn't start with a digit"
                    key);
               acc)
             else if List.mem_assoc key acc then (
-              error key_span (Printf.sprintf "`%s` appears twice" key);
+              error Jide_lang.Code.duplicate_project_field key_span
+                (Printf.sprintf "`%s` appears twice" key);
               acc)
             else
               match member.value with
@@ -337,7 +343,7 @@ let parse ?path text =
                       (fun { Jsonc.key = arch; key_span; member } ->
                         match Jide_jasmin.Adapter.arch_of_string arch with
                         | None ->
-                            error key_span
+                            error Jide_lang.Code.invalid_project_value key_span
                               (Printf.sprintf
                                  "unknown architecture `%s`. Use one of %s" arch
                                  (quoted ~last:"or"
@@ -357,7 +363,7 @@ let parse ?path text =
                   | None -> acc))
           [] members
     | other ->
-        error value.span
+        error Jide_lang.Code.invalid_project_value value.span
           (Printf.sprintf
              "`dependencies` takes an object that maps names to folders, not %s"
              (Jsonc.kind other));
@@ -366,7 +372,7 @@ let parse ?path text =
   let project =
     match Jsonc.parse body with
     | Error (span, message) ->
-        error span message;
+        error Jide_lang.Code.malformed_project_file span message;
         empty
     | Ok None -> empty
     | Ok (Some { value = Jsonc.Object members; _ }) ->
@@ -374,7 +380,8 @@ let parse ?path text =
         List.fold_left
           (fun project { Jsonc.key; key_span; member } ->
             if List.mem key !seen then (
-              error key_span (Printf.sprintf "`%s` appears twice" key);
+              error Jide_lang.Code.duplicate_project_field key_span
+                (Printf.sprintf "`%s` appears twice" key);
               project)
             else (
               seen := key :: !seen;
@@ -386,7 +393,7 @@ let parse ?path text =
                       let version = compiler_version () in
                       match satisfies ~constraint_ version with
                       | None ->
-                          error member.span
+                          error Jide_lang.Code.invalid_project_value member.span
                             (Printf.sprintf
                                "`%s` is not a version constraint. Write one \
                                 like `>=2026.09`"
@@ -394,14 +401,15 @@ let parse ?path text =
                           project
                       | Some true -> project
                       | Some false ->
-                          warning member.span
+                          warning Jide_lang.Code.unmet_jasmin_version
+                            member.span
                             (Printf.sprintf
                                "this project asks for Jasmin `%s`, and this \
                                 server uses Jasmin %s"
                                constraint_ version);
                           project)
                   | other ->
-                      error member.span
+                      error Jide_lang.Code.invalid_project_value member.span
                         (Printf.sprintf
                            "`jasmin` takes a version constraint as a string, \
                             not %s"
@@ -411,14 +419,14 @@ let parse ?path text =
               | "dependencies" ->
                   { project with dependencies = dependencies member }
               | unknown ->
-                  error key_span
+                  error Jide_lang.Code.unknown_project_field key_span
                     (Printf.sprintf "unknown field `%s`. The fields are %s"
                        unknown
                        (quoted ~last:"and" fields));
                   project))
           empty members
     | Ok (Some value) ->
-        error value.span
+        error Jide_lang.Code.invalid_project_value value.span
           (Printf.sprintf "a project file holds one object, not %s"
              (Jsonc.kind value.value));
         empty
@@ -437,6 +445,7 @@ let unreadable path exn =
           span = blank_span;
           message = "the server can't read this file: " ^ Printexc.to_string exn;
           severity = Jide_lang.Diagnostic.Error;
+          code = Jide_lang.Code.unreadable_project_file;
         };
       ];
   }
@@ -457,6 +466,6 @@ let load_above directory =
 let diagnostics ~uri:_ (loaded : loaded) =
   List.map
     (fun (problem : problem) ->
-      Jide_lang.Diagnostic.make ~code:"project" ~severity:problem.severity
+      Jide_lang.Diagnostic.make ~code:problem.code ~severity:problem.severity
         problem.span problem.message)
     loaded.problems

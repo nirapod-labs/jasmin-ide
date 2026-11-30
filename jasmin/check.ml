@@ -544,7 +544,8 @@ module Make (A : Arch_full.Arch) = struct
       the compiler's own message, on the name's own bytes when the document
       wrote the [require] item and on the document's item otherwise. *)
   let unknown_name loop ~(file : string) (name : string Location.located) =
-    Error.make ~file:(Some loop.document) ~kind:Error.Typing
+    Error.make ~file:(Some loop.document)
+      ~code:Jide_lang.Code.unknown_include_name
       ~span:
         (span_of_writer loop ~file ~at:(span_of_location (Location.loc name)))
       (Printf.sprintf "unknown name %s" (Location.unloc name))
@@ -646,7 +647,8 @@ module Make (A : Arch_full.Arch) = struct
                 diagnostics =
                   [
                     Error.to_diagnostic
-                      (Error.make ~file:(Some file) ~kind:Error.Internal
+                      (Error.make ~file:(Some file)
+                         ~code:Jide_lang.Code.analysis_failed
                          ~span:(Jide_lang.Span.make ~start_byte:0 ~end_byte:0)
                          ("cannot enter " ^ file));
                   ];
@@ -1000,8 +1002,8 @@ module Make (A : Arch_full.Arch) = struct
                  keep loop ~in_recovered_item error)
              else
                note loop
-                 (Error.make ~file:(Some loop.document) ~kind:Error.Internal
-                    ~span:!(loop.origin)
+                 (Error.make ~file:(Some loop.document)
+                    ~code:Jide_lang.Code.analysis_failed ~span:!(loop.origin)
                     (Printf.sprintf
                        "the facts of the required file `%s' cannot be read"
                        loop.file)));
@@ -1061,7 +1063,8 @@ module Make (A : Arch_full.Arch) = struct
   and report_spliced_chain loop (spliced : spliced list) (site : spliced) =
     if not site.reported then
       note loop
-        (Error.make ~file:(Some loop.document) ~kind:Error.Typing
+        (Error.make ~file:(Some loop.document)
+           ~code:Jide_lang.Code.required_file_has_errors
            ~span:(span_of_site loop site)
            (Printf.sprintf "the required file `%s' has errors" site.written));
     if not (String.equal site.span_file loop.file) then
@@ -1170,9 +1173,9 @@ module Make (A : Arch_full.Arch) = struct
        the document's item when the document wrote it, and otherwise an
        included file's, which does not index the document. The failure is
        placed on the document item that reached the file in that case. *)
-    let report message =
+    let report code message =
       note loop
-        (Error.make ~file:(Some loop.document) ~kind:Error.Typing
+        (Error.make ~file:(Some loop.document) ~code
            ~span:(span_of_writer loop ~file ~at)
            message)
     in
@@ -1204,7 +1207,7 @@ module Make (A : Arch_full.Arch) = struct
          so there is no verdict to agree with; the require is refused here
          instead of recursing without end. A chain of distinct files has no
          bound, as in the compiler. *)
-      report
+      report Jide_lang.Code.require_loop
         (Printf.sprintf
            "the required file `%s' requires itself inside a namespace it \
             opens, so its namespaces nest without end"
@@ -1214,7 +1217,8 @@ module Make (A : Arch_full.Arch) = struct
     else
       match loop.resolve path with
       | None ->
-          report (Printf.sprintf "cannot read the required file `%s'" written);
+          report Jide_lang.Code.required_file_unreadable
+            (Printf.sprintf "cannot read the required file `%s'" written);
           forget_names loop prefix;
           ([], [])
       | Some text ->
@@ -1246,7 +1250,8 @@ module Make (A : Arch_full.Arch) = struct
                       :: !(loop.suppressions))
                   (suppression_of_dropped dropped))
               (Parse.dropped parsed);
-            report (Printf.sprintf "the required file `%s' has errors" written));
+            report Jide_lang.Code.required_file_has_errors
+              (Printf.sprintf "the required file `%s' has errors" written));
           let items, spliced =
             expand_namespace loop ~chain:(path :: chain) ~file:path ~prefix
               (Parse.items parsed)
@@ -1315,10 +1320,10 @@ module Make (A : Arch_full.Arch) = struct
              file that cannot be read, whatever depth the failure was found
              at, so it is placed on the document's item and not counted as an
              error of an included file. *)
-          let report message =
+          let report code message =
             note loop
-              (Error.make ~file:(Some loop.document) ~kind:Error.Typing
-                 ~span:!(loop.origin) message)
+              (Error.make ~file:(Some loop.document) ~code ~span:!(loop.origin)
+                 message)
           in
           let awaited =
             match loop.awaiting with
@@ -1348,7 +1353,7 @@ module Make (A : Arch_full.Arch) = struct
               else
                 match loop.resolve path with
                 | None ->
-                    report
+                    report Jide_lang.Code.required_file_unreadable
                       (Printf.sprintf "cannot read the required file `%s'"
                          written)
                 | Some text ->
@@ -1435,7 +1440,7 @@ module Make (A : Arch_full.Arch) = struct
                       failed
                       && List.length !(loop.required_diagnostics) = recorded
                     then
-                      report
+                      report Jide_lang.Code.required_file_has_errors
                         (Printf.sprintf "the required file `%s' has errors"
                            written)))
       names
@@ -1454,7 +1459,8 @@ module Make (A : Arch_full.Arch) = struct
         with
         | Some (_, span, written) ->
             note loop
-              (Error.make ~file:(Some loop.document) ~kind:Error.Typing ~span
+              (Error.make ~file:(Some loop.document)
+                 ~code:Jide_lang.Code.required_file_has_errors ~span
                  (Printf.sprintf "the required file `%s' has errors" written))
         | None ->
             note loop

@@ -20,8 +20,13 @@ val line_column : text:string -> Jide_lang.Span.t -> int * int
     of the start of [span] in [text], clamped to the text. *)
 
 val kind : Jide_lang.Diagnostic.t -> string
-(** The word between the position and the message: the diagnostic's code,
-    ["warning"] for a warning and ["internal"] for an error without a code. *)
+(** The word between the position and the message: the name of the stage that
+    found the problem, such as ["parse"] or ["typing"]
+    ({!Jide_lang.Code.stage_name}), then ["warning"] for a warning and
+    ["internal"] for an error without a code.
+
+    It is the stage and not the code, because the checker prints what the
+    compiler prints, and the compiler has no finer word than the stage. *)
 
 val escape : string -> string
 (** [escape message] puts [message] on one line: a backslash, a newline, a

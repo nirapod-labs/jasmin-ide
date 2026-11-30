@@ -199,7 +199,7 @@ let test_syntax_error () =
   match result.diagnostics with
   | diagnostic :: rest ->
       check "syntax error: code"
-        (diagnostic.Jide_lang.Diagnostic.code = Some "parse");
+        (Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Parse);
       check "syntax error: non-empty message"
         (String.length diagnostic.message > 0);
       check "syntax error: span inside the text"
@@ -219,7 +219,7 @@ let test_type_error () =
   match result.diagnostics with
   | diagnostic :: _ ->
       check "type error: code"
-        (diagnostic.Jide_lang.Diagnostic.code = Some "typing");
+        (Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Typing);
       check "type error: points at the assignment"
         (diagnostic.span.Jide_lang.Span.start_byte > 0)
   | [] -> check "type error: shape" false
@@ -240,7 +240,7 @@ let test_continue_after_failed_item () =
   (match result.diagnostics with
   | [ diagnostic ] ->
       check "continue: the diagnostic is a type error"
-        (diagnostic.Jide_lang.Diagnostic.code = Some "typing")
+        (Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Typing)
   | _ -> ());
   match environment with
   | Some environment ->
@@ -406,7 +406,7 @@ let test_required_file_after_a_syntax_error () =
   check "syntax first: the syntax error is reported"
     (List.exists
        (fun (diagnostic : Jide_lang.Diagnostic.t) ->
-         diagnostic.code = Some "parse")
+         Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Parse)
        broken.Jide_jasmin.Adapter.diagnostics);
   check "syntax first: the file the compiler never reads has no errors"
     (broken.required = []);
@@ -554,7 +554,7 @@ let test_required_file_syntax_error () =
   check "required syntax error: the error itself is real"
     (List.exists
        (fun (diagnostic : Jide_lang.Diagnostic.t) ->
-         diagnostic.code = Some "parse")
+         Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Parse)
        direct.diagnostics)
 
 (* A required file with a typing error in one item and a parse error in
@@ -1534,7 +1534,7 @@ let test_recovery_not_yet () =
   check "fast path: only the parse error is reported"
     (List.for_all
        (fun (diagnostic : Jide_lang.Diagnostic.t) ->
-         diagnostic.code = Some "parse")
+         Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Parse)
        result.diagnostics)
 
 (* One file required twice, once bare and once with a [./], names one file. The
@@ -1620,7 +1620,7 @@ let test_places_in_messages () =
   (* A warning and an error in a required file read from the file they are
      shown under. *)
   let diagnostic message =
-    Jide_lang.Diagnostic.make ~code:"typing"
+    Jide_lang.Diagnostic.make ~code:Jide_lang.Code.type_error
       ~severity:Jide_lang.Diagnostic.Error
       (Jide_lang.Span.make ~start_byte:0 ~end_byte:0)
       message
@@ -1640,6 +1640,7 @@ let test_places_in_messages () =
               start_column = 1;
               end_column = 2;
               message;
+              code = Jide_lang.Code.compiler_warning;
             };
             {
               Jide_jasmin.Warnings.file = "";
@@ -1647,6 +1648,7 @@ let test_places_in_messages () =
               start_column = 0;
               end_column = 0;
               message;
+              code = Jide_lang.Code.compiler_warning;
             };
           ];
         required =

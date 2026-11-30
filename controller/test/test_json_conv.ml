@@ -25,9 +25,9 @@ let check_json name value expected =
    character offset differ after the first line. *)
 let accented = "aé\nb"
 
-let diagnostic ?code ?(related = []) ?(severity = Diagnostic.Error) ~start_byte
-    ~end_byte message =
-  Diagnostic.make ?code ~severity ~related
+let diagnostic ?code ?source ?(related = []) ?(severity = Diagnostic.Error)
+    ~start_byte ~end_byte message =
+  Diagnostic.make ?code ?source ~severity ~related
     (Span.make ~start_byte ~end_byte)
     message
 
@@ -84,10 +84,17 @@ let test_diagnostic () =
     {|{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"severity":1,"source":"jasmin","message":"unexpected token"}|};
   check_json "diagnostic: a code, a warning, and a related place"
     (Jide_controller.Json_conv.diagnostic_json ~uri:"file:///a.jazz" lines
-       (diagnostic ~code:"typing" ~severity:Diagnostic.Warning
-          ~related:[ (Span.make ~start_byte:4 ~end_byte:5, "declared here") ]
+       (diagnostic ~code:Jide_lang.Code.type_error ~severity:Diagnostic.Warning
+          ~related:
+            [
+              {
+                Diagnostic.place =
+                  Diagnostic.Here (Span.make ~start_byte:4 ~end_byte:5);
+                message = "declared here";
+              };
+            ]
           ~start_byte:0 ~end_byte:1 "unused variable"))
-    {|{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"severity":2,"code":"typing","source":"jasmin","message":"unused variable","relatedInformation":[{"location":{"uri":"file:///a.jazz","range":{"start":{"line":1,"character":0},"end":{"line":1,"character":1}}},"message":"declared here"}]}|}
+    {|{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"severity":2,"code":"type-error","codeDescription":{"href":"https://github.com/nirapod-labs/jasmin-ide/blob/main/docs/diagnostics.md#type-error"},"source":"jasmin","message":"unused variable","relatedInformation":[{"location":{"uri":"file:///a.jazz","range":{"start":{"line":1,"character":0},"end":{"line":1,"character":1}}},"message":"declared here"}]}|}
 
 let test_publish () =
   let lines = Line_index.create accented in

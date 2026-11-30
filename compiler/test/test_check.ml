@@ -57,13 +57,21 @@ let run arguments =
   (code, List.rev !out, List.rev !err)
 
 let error_diagnostic message =
-  Jide_lang.Diagnostic.make ~code:"parse" ~severity:Jide_lang.Diagnostic.Error
+  Jide_lang.Diagnostic.make ~code:Jide_lang.Code.syntax_error
+    ~severity:Jide_lang.Diagnostic.Error
     (Jide_lang.Span.make ~start_byte:0 ~end_byte:1)
     message
 
 let warning ?(file = "") ?(line = 1) ?(start_column = 0) ?(end_column = 0)
     message =
-  { Jide_jasmin.Warnings.file; line; start_column; end_column; message }
+  {
+    Jide_jasmin.Warnings.file;
+    line;
+    start_column;
+    end_column;
+    message;
+    code = Jide_lang.Code.compiler_warning;
+  }
 
 let test_defaults () =
   match Jide_check.Request.parse [ "a.jazz"; "b.jazz" ] with
@@ -217,7 +225,7 @@ let test_escape () =
 
 let test_kind () =
   let diagnostic =
-    Jide_lang.Diagnostic.make ~code:"typing"
+    Jide_lang.Diagnostic.make ~code:Jide_lang.Code.type_error
       ~severity:Jide_lang.Diagnostic.Error
       (Jide_lang.Span.make ~start_byte:0 ~end_byte:0)
       "message"
@@ -243,7 +251,7 @@ let test_kind () =
 let test_summary () =
   let error = error_diagnostic "an error" in
   let warning =
-    Jide_lang.Diagnostic.make ~code:"warning"
+    Jide_lang.Diagnostic.make ~code:Jide_lang.Code.compiler_warning
       ~severity:Jide_lang.Diagnostic.Warning
       (Jide_lang.Span.make ~start_byte:0 ~end_byte:1)
       "a warning"
@@ -260,7 +268,7 @@ let test_summary () =
 let test_line () =
   let text = "abc\ndef\n" in
   let diagnostic =
-    Jide_lang.Diagnostic.make ~code:"typing"
+    Jide_lang.Diagnostic.make ~code:Jide_lang.Code.type_error
       ~severity:Jide_lang.Diagnostic.Error
       (Jide_lang.Span.make ~start_byte:4 ~end_byte:6)
       "some\nmessage"
@@ -285,7 +293,8 @@ let test_warning_span () =
   | [ diagnostic ] ->
       check "warning: severity"
         (diagnostic.severity = Jide_lang.Diagnostic.Warning);
-      check "warning: code" (diagnostic.code = Some "warning");
+      check "warning: code"
+        (Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Warning);
       check "warning: span from the line start and the column"
         (diagnostic.span = Jide_lang.Span.make ~start_byte:8 ~end_byte:9)
   | other ->
@@ -330,11 +339,11 @@ let test_diagnostic_order () =
     {
       Jide_jasmin.Adapter.diagnostics =
         [
-          Jide_lang.Diagnostic.make ~code:"typing"
+          Jide_lang.Diagnostic.make ~code:Jide_lang.Code.type_error
             ~severity:Jide_lang.Diagnostic.Error
             (Jide_lang.Span.make ~start_byte:2 ~end_byte:3)
             "second";
-          Jide_lang.Diagnostic.make ~code:"typing"
+          Jide_lang.Diagnostic.make ~code:Jide_lang.Code.type_error
             ~severity:Jide_lang.Diagnostic.Error
             (Jide_lang.Span.make ~start_byte:0 ~end_byte:1)
             "first";

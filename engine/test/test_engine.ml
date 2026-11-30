@@ -267,7 +267,7 @@ let test_type_error_span () =
   match diagnostics with
   | [ diagnostic ] ->
       check "type error: the compiler's code"
-        (diagnostic.Jide_lang.Diagnostic.code = Some "typing");
+        (Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Typing);
       check "type error: severity"
         (diagnostic.severity = Jide_lang.Diagnostic.Error);
       check "type error: the span is inside the text"
@@ -342,7 +342,8 @@ let test_warning_becomes_a_diagnostic () =
   | [ diagnostic ] ->
       check "warning: severity"
         (diagnostic.Jide_lang.Diagnostic.severity = Jide_lang.Diagnostic.Warning);
-      check "warning: the code is warning" (diagnostic.code = Some "warning");
+      check "warning: the code is warning"
+        (Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Warning);
       check "warning: the message"
         (contains diagnostic.message "unused variable");
       check "warning: the span is on the declared name"
@@ -417,7 +418,7 @@ let test_over_the_size_limit () =
       match analysis.Jide_engine.Engine.diagnostics with
       | [ diagnostic ] ->
           check "size: one diagnostic"
-            (diagnostic.Jide_lang.Diagnostic.code = Some "size");
+            (Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Size);
           check "size: it is an error"
             (diagnostic.severity = Jide_lang.Diagnostic.Error);
           check "size: it says the limit"
@@ -442,7 +443,8 @@ let test_at_the_size_limit_is_analysed () =
       check "size: a document exactly at the limit is analysed"
         (match analysis.diagnostics with
         | [] -> true
-        | [ diagnostic ] -> diagnostic.Jide_lang.Diagnostic.code <> Some "size"
+        | [ diagnostic ] ->
+            Jide_lang.Diagnostic.stage diagnostic <> Some Jide_lang.Code.Size
         | _ -> false)
   | None -> check "size: an analysis at the limit" false
 
@@ -465,7 +467,8 @@ let test_exception_becomes_an_internal_diagnostic () =
       match analysis.Jide_engine.Engine.diagnostics with
       | [ diagnostic ] ->
           check "internal: one diagnostic"
-            (diagnostic.Jide_lang.Diagnostic.code = Some "internal");
+            (Jide_lang.Diagnostic.stage diagnostic
+            = Some Jide_lang.Code.Internal);
           check "internal: it is an error"
             (diagnostic.severity = Jide_lang.Diagnostic.Error);
           check "internal: the exception is named"
@@ -563,7 +566,7 @@ let test_a_settings_change_forgets_the_analysis () =
     {
       Jide_jasmin.Adapter.diagnostics =
         [
-          Jide_lang.Diagnostic.make ~code:"settings"
+          Jide_lang.Diagnostic.make ~code:Jide_lang.Code.invalid_project_value
             ~severity:Jide_lang.Diagnostic.Error
             (Jide_lang.Span.make ~start_byte:0 ~end_byte:0)
             message;
@@ -624,7 +627,8 @@ let test_an_exception_in_the_context_stage_is_internal () =
       match analysis.Jide_engine.Engine.diagnostics with
       | [ diagnostic ] ->
           check "context raises: one internal diagnostic"
-            (diagnostic.Jide_lang.Diagnostic.code = Some "internal");
+            (Jide_lang.Diagnostic.stage diagnostic
+            = Some Jide_lang.Code.Internal);
           check "context raises: it is an error"
             (diagnostic.severity = Jide_lang.Diagnostic.Error);
           check "context raises: the exception is named"
@@ -1183,7 +1187,8 @@ let test_resolve_special_paths () =
 let required_text = "u16 x = MLKEM_NOPE;\n"
 
 let required_diagnostic =
-  Jide_lang.Diagnostic.make ~code:"typing" ~severity:Jide_lang.Diagnostic.Error
+  Jide_lang.Diagnostic.make ~code:Jide_lang.Code.type_error
+    ~severity:Jide_lang.Diagnostic.Error
     (Jide_lang.Span.make ~start_byte:8 ~end_byte:18)
     "unknown variable: `MLKEM_NOPE'"
 

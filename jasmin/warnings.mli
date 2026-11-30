@@ -22,6 +22,10 @@ type t = {
   start_column : int;  (** Bytes from the start of the line, as printed. *)
   end_column : int;
   message : string;  (** The text of the warning, without its location. *)
+  code : Jide_lang.Code.t;
+      (** The kind of warning, from {!Classify.of_warning}. The compiler does
+          not say which of its warning kinds printed a message, so this is
+          read back from the message. *)
 }
 (** One warning as the printer wrote it, with the [.<uid>] suffix of the
     message stripped: the compiler adds one to the name of an unused
@@ -59,8 +63,8 @@ val span : file:string -> text:string -> t -> Jide_lang.Span.t
 
 val to_diagnostic : file:string -> text:string -> t -> Jide_lang.Diagnostic.t
 (** [to_diagnostic ~file ~text warning] is [warning] as a diagnostic:
-    severity [Warning], code ["warning"], source ["jasmin"], the span from
-    {!span} and the message as parsed. *)
+    severity [Warning], the warning's code, the span from {!span} and the
+    message as parsed. *)
 
 val to_diagnostics : file:string -> text:string -> t list -> placed list
 (** [to_diagnostics ~file ~text warnings] converts every warning, in order.

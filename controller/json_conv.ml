@@ -20,37 +20,62 @@ let severity_json (severity : Diagnostic.severity) =
     | Diagnostic.Information -> 3
     | Diagnostic.Hint -> 4)
 
-let related_json ~uri lines ((span, message) : Span.t * string) =
+let tag_json (tag : Code.tag) =
+  `Int (match tag with Code.Unnecessary -> 1 | Code.Deprecated -> 2)
+
+let related_json ~uri lines (related : Diagnostic.related) =
+  let uri, range =
+    match related.place with
+    | Diagnostic.Here span -> (uri, range_json lines span)
+    | Diagnostic.Elsewhere { uri; start; stop } ->
+        ( uri,
+          `Assoc [ ("start", position_json start); ("end", position_json stop) ]
+        )
+  in
   `Assoc
     [
-      ( "location",
-        `Assoc [ ("uri", `String uri); ("range", range_json lines span) ] );
-      ("message", `String message);
+      ("location", `Assoc [ ("uri", `String uri); ("range", range) ]);
+      ("message", `String related.message);
     ]
 
+(* The fields in the order the protocol lists them. Every one after [range]
+   and [message] is left out when the diagnostic has nothing to put in it,
+   because the protocol reads an absent field and an empty one differently. *)
 let diagnostic_json ~uri lines (diagnostic : Diagnostic.t) =
-  let fields =
-    [
-      ("range", range_json lines diagnostic.span);
-      ("severity", severity_json diagnostic.severity);
-    ]
-  in
-  let fields =
+  let code =
     match diagnostic.code with
-    | Some code -> fields @ [ ("code", `String code) ]
-    | None -> fields
+    | Some code ->
+        [
+          ("code", `String (Code.name code));
+          ("codeDescription", `Assoc [ ("href", `String (Code.href code)) ]);
+        ]
+    | None -> []
   in
-  let fields = fields @ [ ("source", `String diagnostic.source) ] in
-  let fields = fields @ [ ("message", `String diagnostic.message) ] in
-  match diagnostic.related with
-  | [] -> `Assoc fields
-  | related ->
-      `Assoc
-        (fields
-        @ [
-            ( "relatedInformation",
-              `List (List.map (related_json ~uri lines) related) );
-          ])
+  let tags =
+    match diagnostic.tags with
+    | [] -> []
+    | tags -> [ ("tags", `List (List.map tag_json tags)) ]
+  in
+  let related =
+    match diagnostic.related with
+    | [] -> []
+    | related ->
+        [
+          ( "relatedInformation",
+            `List (List.map (related_json ~uri lines) related) );
+        ]
+  in
+  `Assoc
+    ([
+       ("range", range_json lines diagnostic.span);
+       ("severity", severity_json diagnostic.severity);
+     ]
+    @ code
+    @ [
+        ("source", `String diagnostic.source);
+        ("message", `String diagnostic.message);
+      ]
+    @ tags @ related)
 
 let publish_params ~uri ~version ~lines diagnostics =
   let fields = [ ("uri", `String uri) ] in
