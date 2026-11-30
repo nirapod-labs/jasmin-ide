@@ -59,8 +59,8 @@ the server writes itself follow these rules, which keep them short and alike:
 - Say what is wrong first and where second: "the entry file `src/main.jazz`
   does not exist", not "in the project: missing file".
 - Put a fix in a separate sentence after the problem, starting with a capital
-  letter and ending without a full stop: "unknown key `foo`. The keys are
-  `arch`, `call_conv`, `include` and `entry`".
+  letter and ending without a full stop: "unknown field `foo`. The fields are
+  `jasmin`, `entry` and `dependencies`".
 
 Use British English, with no em dashes.
 

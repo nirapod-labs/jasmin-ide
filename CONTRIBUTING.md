@@ -76,8 +76,22 @@ A test that isn't ready is removed, not skipped.
   or `vendor/requirements.opam`.
 - The root `dune` file sets the warnings; a file doesn't add its own
   suppressions.
-- Text for users is British English, plain and short. Diagnostic text is the
-  compiler's and isn't reworded.
+- Text for users is British English, plain and short. Diagnostic text the
+  compiler writes is the compiler's and isn't reworded.
+- A message the server writes itself starts with a lowercase letter, ends
+  without a full stop, puts names in backticks (`like_this`), says what is
+  wrong first and where second, and puts a fix in a separate sentence:
+  "unknown field `foo`. The fields are `entry` and `dependencies`". Do not use single
+  quotes around names. [docs/diagnostics.md](docs/diagnostics.md#writing-messages)
+  has the rules and examples.
+- Every diagnostic has a code from `lang/code.ml`, the one place codes are
+  made. A new code needs a `### <code>` heading in `docs/diagnostics.md` with
+  what it means, a short example that makes it appear and how to fix it; the
+  test in `engine/test/test_diagnostics_docs.ml` runs each example. A code is
+  never renamed or reused once released.
+- A diagnostic says `jasmin` as its source only when `jasminc` itself would
+  report the same thing for the same text, and `jasmin-lsp` for what only the
+  server reports.
 - A change a user can see adds one file under `changes/`, named
   `<area>-<slug>.md` with the area `server`, `vscode`, `zed` or `grammar`,
   saying in a sentence or two what the user sees. `changes/README.md` has the
