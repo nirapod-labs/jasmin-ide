@@ -11,9 +11,17 @@ library, so its errors are the compiler's, at the compiler's places.
   editor's grammar. These work with the server stopped.
 - Diagnostics for every open document: parse errors, typing errors and the
   compiler's warnings, checked again a short delay after you stop typing.
-- Go to definition, find references, hover and the document outline.
+- Go to definition, find references, hover and the document outline. Go to
+  definition on the path in a `require` opens the file it names.
 - Completion of keywords, types and the names in scope, and signature help
   for function and intrinsic calls.
+- Completion of the path in a `require`: type `require "` and the server lists
+  the directories and the `.jinc` and `.jazz` files beside the document, and
+  keeps listing as you go into a directory (`../lib/`). After
+  `from NAME require "` it lists the directory `NAME` is bound to, and after
+  `from` it offers the names you have bound. Hidden entries, `_build` and the
+  document itself are left out, and a file the document already requires comes
+  last.
 - Rename across every file of the project that uses the name. A rename that
   would clash with another declaration is refused, and the message says
   which one.
