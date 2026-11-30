@@ -230,7 +230,7 @@ let offered_labels (completion : Complete.completion) =
    harness checks against the compiler one by one, and the typing forms. *)
 let expected_intrinsics ~(arch : string) ~(prefix : string)
     (names : string list) =
-  Complete.after_hash ~arch names
+  Complete.intrinsic_spellings ~arch ~prefix names
   |> List.filter (matches ~prefix)
   |> List.sort_uniq String.compare
 

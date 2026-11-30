@@ -548,7 +548,17 @@ let retype session ~mode (use : use) =
              session.server.completion snapshot ~text ~byte:(use.start + k))
        with
        | Answer labels ->
-           if not (List.mem word labels) then missing := k :: !missing
+           (* Before its sign letter is typed, a signed vector spelling is
+              offered as its unsigned twin, which the compiler takes as the
+              same suffix. *)
+           let unsigned =
+             if use.intrinsic then
+               Option.value ~default:word
+                 (Jide_engine.Complete.unsigned_spelling word)
+             else word
+           in
+           if not (List.mem word labels || List.mem unsigned labels) then
+             missing := k :: !missing
        | No_answer -> missing := k :: !missing
        | Raised message ->
            raised := Some message;
