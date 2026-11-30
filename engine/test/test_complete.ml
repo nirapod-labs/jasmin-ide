@@ -166,10 +166,14 @@ let test_completion_in_a_function_body () =
             String.equal detail "fn add(reg u64 a, reg u64 b) -> reg u64"
         | None -> false);
       check "basic: a global is in scope" (has_label completion "counter");
-      check "basic: a type alias is in scope" (has_label completion "word");
-      check "basic: a keyword is in scope" (has_label completion "fn");
-      check "basic: a keyword has the keyword kind"
-        (kind_of completion "fn" = Some Jide_engine.Complete.Keyword);
+      check "basic: a type alias is not a statement"
+        (no_label completion "word");
+      check "basic: a statement keyword is offered" (has_label completion "if");
+      check "basic: a statement keyword has the keyword kind"
+        (kind_of completion "if" = Some Jide_engine.Complete.Keyword);
+      check "basic: a top-level keyword is not a statement"
+        (no_label completion "fn" && no_label completion "param");
+      check "basic: a type is not a statement" (no_label completion "u64");
       check "basic: another function's local is not in scope"
         (no_label completion "c");
       check "basic: another function's parameter is not in scope"
@@ -198,13 +202,30 @@ let test_completion_at_the_top_level () =
   let resolved = resolve file basic in
   let index = index_of resolved file in
   let completion = complete_at (resolved, index) ~byte:(String.length basic) in
-  check "top level: the last function is in scope" (has_label completion "main");
-  check "top level: the first function is in scope" (has_label completion "add");
-  check "top level: the global is in scope" (has_label completion "counter");
-  check "top level: the alias is in scope" (has_label completion "word");
+  check "top level: a function is not an item" (no_label completion "main");
+  check "top level: no function of the file is offered"
+    (no_label completion "add");
+  check "top level: a global is not an item" (no_label completion "counter");
+  check "top level: the alias starts a global, so it is offered"
+    (has_label completion "word");
   check "top level: a local of a body is not in scope" (no_label completion "x");
-  check "top level: an empty prefix offers every keyword"
-    (List.length completion.items > 40);
+  check "top level: the top keywords are offered"
+    (List.for_all (has_label completion)
+       [ "fn"; "export"; "inline"; "param"; "require"; "from"; "namespace" ]
+    && has_label completion "type"
+    && has_label completion "exec");
+  check "top level: a type starts a global" (has_label completion "u64");
+  check "top level: a statement keyword is not offered"
+    (no_label completion "reg"
+    && no_label completion "return"
+    && no_label completion "if"
+    && no_label completion "while");
+  check "top level: global is a storage class, not an item"
+    (no_label completion "global");
+  check "top level: the item words are all lexer words"
+    (List.for_all
+       (fun word -> List.mem word Jide_engine.Complete.keywords)
+       Jide_engine.Complete.top_words);
   check "top level: the prefix is empty" (String.equal completion.prefix "")
 
 let test_the_prefix_filters_the_list () =
@@ -224,7 +245,7 @@ let test_the_prefix_filters_the_list () =
       check "prefix: every item matches it"
         (List.for_all
            (fun (item : Jide_engine.Complete.item) ->
-             String.starts_with ~prefix:"add" item.label)
+             Jide_engine.Complete.match_band ~prefix:"add" item.label <> None)
            completion.items);
       check "prefix: the function is offered" (has_label completion "add");
       check "prefix: a name that does not match is dropped"
@@ -332,7 +353,7 @@ let test_intrinsics_after_a_hash () =
       check "intrinsics: every item matches the prefix"
         (List.for_all
            (fun (item : Jide_engine.Complete.item) ->
-             String.starts_with ~prefix:"AES" item.label)
+             Jide_engine.Complete.match_band ~prefix:"AES" item.label <> None)
            completion.items);
       check "intrinsics: AESDEC is offered for the prefix"
         (has_label completion "AESDEC");
@@ -473,14 +494,19 @@ let test_a_namespace () =
       check "namespace: an inner name is not offered qualified"
         (no_label completion "A::mul"));
   let completion =
-    complete_at (resolved, index) ~byte:(String.length namespaced)
+    match
+      complete_in (resolved, index) ~text:namespaced
+        ~within:"  y = A::mul(x, 3);" ~name:"y"
+    with
+    | Some completion -> completion
+    | None -> complete_at (resolved, index) ~byte:0
   in
   check "namespace: the namespace's function is qualified outside it"
     (has_label completion "A::mul");
   check "namespace: the second function is qualified too"
     (has_label completion "A::twice");
-  check "namespace: the outer function is in scope"
-    (has_label completion "use_it");
+  check "namespace: a function is not in scope in its own body"
+    (no_label completion "use_it");
   check "namespace: the inner name is not in scope unqualified"
     (no_label completion "mul");
   (* A call inside the namespace, and the qualified call after it. *)
@@ -659,6 +685,380 @@ let test_a_text_newer_than_the_snapshot () =
         signature.active = 1 && String.equal signature.callee "add"
     | None -> false)
 
+(* ------------------------------------------------------------------ *)
+(* What fits the position *)
+
+(* One program whose names are known, and two anchors, a comment in the body
+   of [target] and a comment at the top level after it. A test replaces an
+   anchor with the text a user has typed so far, and asks for completion at
+   the end of it: the snapshot is the program, the text is the live buffer. *)
+let positions =
+  {|param int SHA_ROUNDS = 64;
+param int ROUNDS = 10;
+param int round_k = 3;
+param int Mid_value = 1;
+u64[2] __sigma0_4x = {1, 2};
+type word = u64;
+
+namespace Small {
+  fn sum(reg u64 a) -> reg u64 {
+    return a;
+  }
+
+  fn diff(reg u64 a) -> reg u64 {
+    return a;
+  }
+
+  namespace Inner {
+    fn deep(reg u64 a) -> reg u64 {
+      return a;
+    }
+  }
+}
+
+fn target(reg u64 p, stack u8 q) -> reg u64 {
+  reg u64 local;
+  reg u64 res;
+  local = p;
+  // body anchor
+  return local;
+}
+
+// top anchor
+|}
+
+let positions_file = "/work/positions.jazz"
+
+let positions_snapshot =
+  lazy
+    (let resolved = resolve positions_file positions in
+     (resolved, index_of resolved positions_file))
+
+(* The completion at the end of [fragment], which stands in for [anchor]. *)
+let typed ?(arch = Jide_jasmin.Arch.X86_64) ?(anchor = "// body anchor")
+    fragment =
+  let resolved, index = Lazy.force positions_snapshot in
+  let start = Option.get (byte_of positions anchor) in
+  let length = String.length anchor in
+  let text =
+    String.sub positions 0 start
+    ^ fragment
+    ^ String.sub positions (start + length)
+        (String.length positions - start - length)
+  in
+  Jide_engine.Complete.completion ~text ~arch ~index ~resolve:resolved
+    ~byte:(start + String.length fragment)
+    ()
+
+let top fragment = typed ~anchor:"// top anchor" fragment
+let all_labels completion names = List.for_all (has_label completion) names
+let none_of completion names = List.for_all (no_label completion) names
+
+let types_only completion =
+  List.for_all
+    (fun (item : Jide_engine.Complete.item) ->
+      List.mem item.label Jide_engine.Complete.type_words
+      || item.kind = Jide_engine.Complete.Type_alias
+      || List.mem item.label [ "ptr"; "const"; "mut" ])
+    completion.Jide_engine.Complete.items
+
+let test_type_positions () =
+  let after_reg = typed "reg " in
+  check "type: after reg the pointer words and the types"
+    (all_labels after_reg [ "ptr"; "const"; "mut"; "u8"; "u64"; "u256" ]);
+  check "type: after reg the wider forms and the sorts"
+    (all_labels after_reg [ "ui32"; "si64"; "int"; "bool" ]);
+  check "type: after reg the alias in scope" (has_label after_reg "word");
+  check "type: after reg the alias is an alias"
+    (kind_of after_reg "word" = Some Jide_engine.Complete.Type_alias);
+  check "type: after reg nothing but types and pointer words"
+    (types_only after_reg);
+  check "type: after reg no variable, function or statement keyword"
+    (none_of after_reg
+       [ "local"; "p"; "res"; "target"; "Small::sum"; "if"; "return"; "fn" ]);
+  check "type: after stack the same list"
+    (labels (typed "stack ") = labels after_reg);
+  check "type: after reg const only ptr"
+    (labels (typed "reg const ") = [ "ptr" ]);
+  check "type: after stack mut only ptr"
+    (labels (typed "stack mut ") = [ "ptr" ]);
+  let after_ptr = typed "reg mut ptr " in
+  check "type: after ptr the types" (all_labels after_ptr [ "u64"; "word" ]);
+  check "type: after ptr no pointer word"
+    (none_of after_ptr [ "ptr"; "const"; "mut"; "local" ]);
+  let after_inline = typed "inline " in
+  check "type: after inline in a body the types"
+    (all_labels after_inline [ "int"; "u64"; "word" ]
+    && none_of after_inline [ "ptr"; "local"; "fn" ]);
+  check "type: after global the types"
+    (all_labels (typed "global ") [ "u8"; "word" ]
+    && types_only (typed "global "));
+  check "type: a prefix filters the types"
+    (labels (typed "reg u12") = [ "u128" ]);
+  check "type: an alias is filtered by its prefix too"
+    (labels (typed "reg wo") = [ "word" ]);
+  let param = top "param " in
+  check "type: after param the types"
+    (all_labels param [ "int"; "u32"; "word" ] && types_only param);
+  let alias = top "type other = " in
+  check "type: after type X = the types"
+    (all_labels alias [ "u64"; "bool"; "word" ] && types_only alias);
+  check "type: the name after type is new" ((top "type ").items = []);
+  (* The headers: a storage class begins a parameter and a result. *)
+  let storage = [ "reg"; "stack"; "inline"; "global" ] in
+  check "type: a parameter list starts with a storage class"
+    (labels (top "fn f(") = List.sort String.compare storage);
+  check "type: so does the next parameter"
+    (labels (top "fn f(reg u64 a, ") = List.sort String.compare storage);
+  check "type: so does the result list"
+    (labels (top "fn f(reg u64 a) -> ") = List.sort String.compare storage);
+  check "type: so does the next result"
+    (labels (top "fn f() -> reg u64, ") = List.sort String.compare storage);
+  check "type: so does a parenthesised result"
+    (labels (top "fn f() -> (reg u64, ") = List.sort String.compare storage);
+  check "type: after a result's storage class the types"
+    (all_labels (top "fn f() -> reg ") [ "u64"; "word"; "ptr" ]);
+  check "type: inline in a result list is a storage class"
+    (all_labels (top "fn f() -> inline ") [ "u64"; "word" ]
+    && no_label (top "fn f() -> inline ") "fn");
+  check "type: the array length after a type is an expression"
+    (all_labels (typed "reg u64[") [ "SHA_ROUNDS"; "ROUNDS" ]
+    && no_label (typed "reg u64[") "word")
+
+(* A word that names something new offers nothing: the user is inventing it. *)
+let test_new_names () =
+  check "new name: the name after fn" ((top "fn ").items = []);
+  check "new name: the name of an exported function"
+    ((top "export fn ").items = []);
+  check "new name: the name of an inline function, typed so far"
+    ((top "inline fn _").items = []);
+  check "new name: the name after fn is not an existing function"
+    ((top "fn tar").items = []);
+  check "new name: the name after namespace" ((top "namespace S").items = []);
+  check "new name: the name after a type in a body"
+    ((typed "reg u64 lo").items = []);
+  check "new name: the name after a type with a space"
+    ((typed "reg u64 ").items = []);
+  check "new name: the name after an array type"
+    ((typed "stack u64[4] ").items = []);
+  check "new name: the name after an alias" ((typed "reg word ").items = []);
+  check "new name: the second name of a declaration"
+    ((typed "reg u64 a, b").items = []);
+  check "new name: the name of a parameter"
+    ((top "fn f(reg u64 ").items = []
+    && (top "fn f(reg u64 a, stack u8 ").items = []);
+  check "new name: the name of a param"
+    ((top "param int ").items = [] && (top "param word ").items = []);
+  check "new name: the name of a global"
+    ((top "u64 ").items = [] && (top "u64[4] ").items = []);
+  check "new name: the name of an alias" ((top "type ").items = []);
+  check "new name: a use after the declaration is a normal position"
+    (has_label (typed "reg u64 a; lo") "local")
+
+(* Only the keywords that fit the position. *)
+let test_keywords_by_position () =
+  let expression = typed "local = p + " in
+  check "keywords: an expression offers true and false"
+    (all_labels expression [ "true"; "false" ]);
+  check "keywords: an expression offers no other keyword"
+    (List.for_all
+       (fun (item : Jide_engine.Complete.item) ->
+         item.kind <> Jide_engine.Complete.Keyword
+         || List.mem item.label [ "true"; "false" ])
+       expression.items);
+  check "keywords: an expression offers the values in scope"
+    (all_labels expression [ "local"; "p"; "res"; "SHA_ROUNDS" ]);
+  check "keywords: an expression offers no alias" (no_label expression "word");
+  let after_shift = typed "local = p >> 4 f" in
+  check "keywords: only false starts with f after an operand"
+    (labels after_shift = [ "false" ]);
+  check "keywords: fn, for and from are not expressions"
+    (none_of (typed "local = f") [ "fn"; "for"; "from" ]);
+  check "keywords: if and while are not expressions"
+    (none_of (typed "local = ") [ "if"; "while"; "return"; "reg" ]);
+  let statement = typed "" in
+  check "keywords: a statement starts with a storage class or a control word"
+    (all_labels statement
+       [ "reg"; "stack"; "inline"; "global"; "if"; "while"; "for"; "return" ]);
+  check "keywords: a statement offers the names it can call or assign"
+    (all_labels statement [ "local"; "res"; "Small::sum" ]);
+  check "keywords: a statement is not an item or a type"
+    (none_of statement [ "fn"; "param"; "require"; "u64"; "word"; "true" ]);
+  check "keywords: after a block ends a statement starts again"
+    (has_label (typed "if p { local = p; }\n  ") "for");
+  check "keywords: after else only if"
+    (labels (typed "if p { local = p; } else ") = [ "if" ]);
+  check "keywords: the top level offers the item words and the types"
+    (all_labels (top "")
+       [ "fn"; "export"; "param"; "require"; "type"; "u64"; "word" ]);
+  check "keywords: the top level offers no statement word or value"
+    (none_of (top "") [ "if"; "reg"; "true"; "target"; "SHA_ROUNDS"; "local" ]);
+  check "keywords: after export only fn" (labels (top "export ") = [ "fn" ]);
+  check "keywords: after inline at the top only fn"
+    (labels (top "inline ") = [ "fn" ]);
+  check "keywords: after annotations the item words come back"
+    (has_label (top "#[stacksize=8]\n") "fn");
+  check "keywords: the name after from is the user's" ((top "from ").items = []);
+  check "keywords: after from NAME only require"
+    (labels (top "from Lib ") = [ "require" ]);
+  let exec = top "exec " in
+  check "keywords: after exec the functions"
+    (all_labels exec [ "target"; "Small::sum" ]
+    && none_of exec [ "fn"; "local"; "word"; "u64" ])
+
+(* After a qualifier only what the namespace declares. *)
+let test_namespaces () =
+  let small = typed "local = Small::" in
+  check "namespace: after Small:: its own names, nested ones qualified"
+    (labels small = [ "Small::Inner::deep"; "Small::diff"; "Small::sum" ]);
+  check "namespace: the prefix is the whole qualified word"
+    (String.equal small.prefix "Small::");
+  check "namespace: the span is the whole qualified word"
+    (let byte = small.span.Jide_lang.Span.end_byte in
+     small.span.Jide_lang.Span.start_byte = byte - 7);
+  check "namespace: a client filtering on the word keeps every item"
+    (List.for_all
+       (fun (item : Jide_engine.Complete.item) ->
+         String.starts_with ~prefix:small.prefix item.label)
+       small.items);
+  let typing = typed "local = Small::su" in
+  check "namespace: a further prefix narrows them"
+    (labels typing = [ "Small::sum" ]);
+  check "namespace: the name is labelled as the scope labels it"
+    (kind_of typing "Small::sum" = Some Jide_engine.Complete.Function);
+  check "namespace: a nested qualifier"
+    (labels (typed "local = Small::Inner::") = [ "Small::Inner::deep" ]);
+  check "namespace: no keyword, no local, no other function"
+    (none_of small [ "if"; "local"; "target"; "SHA_ROUNDS"; "true" ]);
+  check "namespace: a name of another namespace is not offered"
+    (labels (typed "local = Nope::") = []);
+  check "namespace: in a type position only the aliases of the namespace"
+    (labels (typed "reg Small::") = []);
+  check "namespace: a qualified name after a statement start"
+    (labels (typed "Small::d") = [ "Small::diff" ])
+
+(* A comment and a string hide the words they hold. *)
+let test_inert () =
+  check "inert: after a line comment" ((typed "// sha").items = []);
+  check "inert: after a line comment with a hash"
+    ((typed "// #vpadd").items = []);
+  check "inert: inside a block comment" ((typed "/* sha").items = []);
+  check "inert: inside a nested block comment"
+    ((typed "/* a /* b */ sha").items = []);
+  check "inert: inside a string" ((typed "assert(\"sha").items = []);
+  check "inert: inside a string after an escaped quote"
+    ((typed "assert(\"a\\\"sha").items = []);
+  check "inert: an empty prefix inside a comment" ((typed "// ").items = []);
+  check "inert: at the top level" ((top "// ").items = []);
+  check "inert: a closed block comment is code again"
+    (has_label (typed "/* c */ local = sha") "SHA_ROUNDS");
+  check "inert: a closed nested comment is code again"
+    (has_label (typed "/* a /* b */ c */ local = sha") "SHA_ROUNDS");
+  check "inert: a closed string is code again"
+    (has_label (typed "assert(\"x\", sha") "SHA_ROUNDS");
+  check "inert: the next line after a line comment is code"
+    (has_label (typed "// c\n  local = sha") "SHA_ROUNDS");
+  check "inert: the annotation keys are hidden in a comment too"
+    ((typed "// #[st").items = [])
+
+(* How a typed word matches, and how the matches are ordered. *)
+let test_matching () =
+  let band prefix label = Jide_engine.Complete.match_band ~prefix label in
+  check "match: the same case is band 0" (band "SHA" "SHA256_K" = Some 0);
+  check "match: another case is band 1" (band "sha" "SHA256_K" = Some 1);
+  check "match: the start of a part is band 2" (band "k" "SHA256_K" = Some 2);
+  check "match: a longer start of a part" (band "rou" "ROUNDS" = Some 1);
+  check "match: a part after an underscore" (band "rou" "SHA_ROUNDS" = Some 2);
+  check "match: after leading underscores" (band "sig" "__sigma0_4x" = Some 2);
+  check "match: a part after a qualifier" (band "su" "Small::sum" = Some 2);
+  check "match: the middle of a part is no match" (band "ound" "ROUNDS" = None);
+  check "match: a different letter is no match" (band "x" "SHA256_K" = None);
+  check "match: an empty word matches in band 0" (band "" "anything" = Some 0);
+  check "match: a word longer than the label" (band "abcd" "ab" = None);
+  check "match: a prefix with no letter" (band "_" "__x" = Some 0);
+  check "match: an underscore is not the start of a part" (band "_" "a_b" = None);
+  check "match: digits" (band "256" "SHA256_K" = None);
+  (* The completions. *)
+  let sha = typed "local = sha" in
+  check "match: sha finds SHA_ROUNDS" (has_label sha "SHA_ROUNDS");
+  check "match: sha is band 1 for SHA_ROUNDS"
+    (match find "SHA_ROUNDS" sha with
+    | Some item -> item.band = 1
+    | None -> false);
+  check "match: the span is the typed word, so a client replaces it whole"
+    (String.equal sha.prefix "sha");
+  check "match: a part finds the name"
+    (has_label (typed "local = mid") "Mid_value");
+  check "match: k finds the name by its last part"
+    (has_label (typed "local = k") "round_k");
+  check "match: sig finds a name with leading underscores"
+    (has_label (typed "local = sig") "__sigma0_4x");
+  check "match: an empty prefix still returns everything"
+    (List.length (typed "local = ").items >= 8);
+  let rou = typed "local = rou" in
+  check "match: same case, other case, part: in that order"
+    (labels rou = [ "round_k"; "ROUNDS"; "SHA_ROUNDS" ]);
+  check "match: the bands are 0, 1 and 2"
+    (List.map (fun (item : Jide_engine.Complete.item) -> item.band) rou.items
+    = [ 0; 1; 2 ]);
+  (* Within a band the scope's order: a local, a parameter, then a name of
+     the file; and a keyword never above a name of its band. *)
+  let re = typed "re" in
+  check "match: a local before a keyword of the same band"
+    (match (find "res" re, find "reg" re) with
+    | Some local, Some keyword ->
+        local.band = keyword.band && local.group < keyword.group
+    | _ -> false);
+  let position name completion =
+    let rec at index = function
+      | [] -> max_int
+      | label :: rest ->
+          if String.equal label name then index else at (index + 1) rest
+    in
+    at 0 (labels completion)
+  in
+  check "match: the local is listed before the keywords"
+    (position "res" re < position "reg" re
+    && position "res" re < position "return" re);
+  check "match: the groups: a local, a function of the file, a keyword"
+    (let completion = typed "t" in
+     position "target" completion < position "true" completion
+     || not (has_label completion "true"));
+  let local_first = typed "local = p" in
+  check "match: a parameter before a global"
+    (position "p" local_first < position "__sigma0_4x" local_first
+    || not (has_label local_first "__sigma0_4x"));
+  check "match: the typed case wins over a looser match"
+    (let completion = typed "local = R" in
+     position "ROUNDS" completion < position "round_k" completion);
+  check "match: a type word is matched ignoring case too"
+    (has_label (typed "reg U6") "u64")
+
+(* The signature of an intrinsic is its detail. *)
+let test_intrinsic_details () =
+  let completion = typed "local = #vpadd" in
+  check "intrinsic: a typed word in another case finds the spelling"
+    (has_label completion "VPADD_8u32");
+  check "intrinsic: the same case outranks it"
+    (let upper = typed "local = #VPADD" in
+     match (find "VPADD_8u32" upper, find "VPADD_8u32" completion) with
+     | Some upper, Some lower -> upper.band = 0 && lower.band = 1
+     | _ -> false);
+  check "intrinsic: a part finds it"
+    (has_label (typed "local = #8u32") "VPADD_8u32");
+  check "intrinsic: a bare name carries its signature"
+    (match detail_of (typed "local = #AESDEC") "AESDEC" with
+    | Some detail -> String.starts_with ~prefix:"AESDEC(" detail
+    | None -> false);
+  check "intrinsic: a sized spelling carries one too"
+    (match detail_of (typed "local = #ADD_64") "ADD_64" with
+    | Some detail ->
+        String.starts_with ~prefix:"ADD_64(" detail
+        && String.contains detail '>'
+    | None -> false);
+  check "intrinsic: a typing form has none"
+    (detail_of (typed "local = #spil") "spill" = None)
+
 let () =
   test_a_text_newer_than_the_snapshot ();
   test_intrinsics_after_a_hash ();
@@ -671,6 +1071,13 @@ let () =
   test_signature_help ();
   test_a_namespace ();
   test_a_required_file_and_a_partial_call ();
+  test_type_positions ();
+  test_new_names ();
+  test_keywords_by_position ();
+  test_namespaces ();
+  test_inert ();
+  test_matching ();
+  test_intrinsic_details ();
   if !failures = 0 then print_endline "all completion tests passed"
   else (
     Printf.printf "%d completion test(s) failed\n" !failures;
