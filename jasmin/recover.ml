@@ -127,7 +127,7 @@ let diagnostic_of_dropped = function
   | Dropped { kind; name; at; _ } ->
       let what =
         match name with
-        | Some name -> Printf.sprintf "the %s `%s'" (kind_name kind) name
+        | Some name -> Printf.sprintf "the %s `%s`" (kind_name kind) name
         | None -> (
             match kind with
             | Item -> "an item"

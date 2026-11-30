@@ -29,6 +29,11 @@ type t = {
   related : Jide_lang.Diagnostic.related list;
       (** Further places. {!parse} gives none: the check adds the earlier
           declaration a duplicate names, which needs the files. *)
+  source : Jide_lang.Code.source;
+      (** Who reports it. {!parse} says the compiler does; the check says the
+          server does for a warning that [jasminc] would not have printed
+          for this text, which is every one but those of the parser in a
+          file whose parse failed. *)
 }
 (** One warning as the printer wrote it, with the [.<uid>] suffix of the
     message stripped: the compiler adds one to the name of an unused

@@ -1154,7 +1154,7 @@ module Make (A : Arch_full.Arch) = struct
                  (Error.make ~file:(Some loop.document)
                     ~code:Jide_lang.Code.analysis_failed ~span:!(loop.origin)
                     (Printf.sprintf
-                       "the facts of the required file `%s' cannot be read"
+                       "the facts of the required file `%s` cannot be read"
                        loop.file)));
         loop.environment := next;
         None
@@ -1215,7 +1215,7 @@ module Make (A : Arch_full.Arch) = struct
         (Error.make ~file:(Some loop.document)
            ~code:Jide_lang.Code.required_file_has_errors
            ~span:(span_of_site loop site)
-           (Printf.sprintf "the required file `%s' has errors" site.written));
+           (Printf.sprintf "the required file `%s` has errors" site.written));
     if not (String.equal site.span_file loop.file) then
       match
         List.find_opt
@@ -1358,7 +1358,7 @@ module Make (A : Arch_full.Arch) = struct
          bound, as in the compiler. *)
       report Jide_lang.Code.require_loop
         (Printf.sprintf
-           "the required file `%s' requires itself inside a namespace it \
+           "the required file `%s` requires itself inside a namespace it \
             opens, so its namespaces nest without end"
            written);
       forget_names loop prefix;
@@ -1367,7 +1367,7 @@ module Make (A : Arch_full.Arch) = struct
       match loop.resolve path with
       | None ->
           report Jide_lang.Code.required_file_unreadable
-            (Printf.sprintf "cannot read the required file `%s'" written);
+            (Printf.sprintf "cannot read the required file `%s`" written);
           forget_names loop prefix;
           ([], [])
       | Some text ->
@@ -1400,7 +1400,7 @@ module Make (A : Arch_full.Arch) = struct
                   (suppression_of_dropped dropped))
               (Parse.dropped parsed);
             report Jide_lang.Code.required_file_has_errors
-              (Printf.sprintf "the required file `%s' has errors" written));
+              (Printf.sprintf "the required file `%s` has errors" written));
           let items, spliced =
             expand_namespace loop ~chain:(path :: chain) ~file:path ~prefix
               (Parse.items parsed)
@@ -1503,7 +1503,7 @@ module Make (A : Arch_full.Arch) = struct
                 match loop.resolve path with
                 | None ->
                     report Jide_lang.Code.required_file_unreadable
-                      (Printf.sprintf "cannot read the required file `%s'"
+                      (Printf.sprintf "cannot read the required file `%s`"
                          written)
                 | Some text ->
                     let parsed = Parse.parse ~name:path text in
@@ -1590,7 +1590,7 @@ module Make (A : Arch_full.Arch) = struct
                       && List.length !(loop.required_diagnostics) = recorded
                     then
                       report Jide_lang.Code.required_file_has_errors
-                        (Printf.sprintf "the required file `%s' has errors"
+                        (Printf.sprintf "the required file `%s` has errors"
                            written)))
       names
 
@@ -1610,7 +1610,7 @@ module Make (A : Arch_full.Arch) = struct
             note loop
               (Error.make ~file:(Some loop.document)
                  ~code:Jide_lang.Code.required_file_has_errors ~span
-                 (Printf.sprintf "the required file `%s' has errors" written))
+                 (Printf.sprintf "the required file `%s` has errors" written))
         | None ->
             note loop
               {
@@ -1675,6 +1675,62 @@ module Make (A : Arch_full.Arch) = struct
     | None -> typed
     | Some floor -> List.filter (fun d -> start_of d > floor) typed
 
+  (** Who reports what, when the document does not parse.
+
+      [jasminc] reads the whole file before it types anything, so a file with
+      a syntax error draws exactly one report from it: the syntax error. The
+      server goes on past the error, over the items its recovery kept, and
+      reports what it finds there; none of that is something [jasminc] would
+      say for this text, so it is the server's: every diagnostic the typing
+      loop produced, in the document or in a file it requires, and every
+      warning of typing. Two kinds are the compiler's even so. A warning the
+      parser prints is printed while the compiler reads the file, so it
+      belongs to the compiler when it comes before the first syntax error, and
+      so does a warning about the environment, which is printed before the
+      file is opened. The syntax error itself is the compiler's, and the
+      markers recovery adds for the items it dropped are the server's by
+      their code ({!Jide_lang.Code.unparsed_item}), whatever the state of the
+      file.
+
+      A document that parses has no recovered tree: the typing loop is the
+      compiler's own, item by item, and what it reports is the compiler's. *)
+  let attribute ~(file : string) ~(text : string) (outcome : result) : result =
+    let failures =
+      List.filter Jide_lang.Diagnostic.is_parse_failure outcome.diagnostics
+    in
+    match first_byte failures with
+    | None -> outcome
+    | Some floor ->
+        let server = Jide_lang.Diagnostic.reported_by_server in
+        let own (diagnostic : Jide_lang.Diagnostic.t) =
+          if Jide_lang.Diagnostic.is_parse_failure diagnostic then diagnostic
+          else server diagnostic
+        in
+        let before_the_error (warning : Warnings.t) =
+          warning.code = Jide_lang.Code.ill_formed_jasminpath
+          || warning.code = Jide_lang.Code.deprecated_syntax
+             && (Warnings.span ~file ~text warning).Jide_lang.Span.start_byte
+                < floor
+        in
+        {
+          outcome with
+          diagnostics = List.map own outcome.diagnostics;
+          warnings =
+            List.map
+              (fun (warning : Warnings.t) ->
+                if before_the_error warning then warning
+                else { warning with source = Jide_lang.Code.Server })
+              outcome.warnings;
+          required =
+            List.map
+              (fun (required : required) ->
+                {
+                  required with
+                  diagnostics = List.map server required.diagnostics;
+                })
+              outcome.required;
+        }
+
   (** [check ~resolve ~file ~text ~idirs ~context] parses and types one
       document. [context] is the chain of files the compiler enters before it
       when the file is not an entry, outermost first, and the empty list is a
@@ -1717,7 +1773,7 @@ module Make (A : Arch_full.Arch) = struct
     with
     | outcome, printed -> (
         match Warnings.parse ~file printed with
-        | warnings -> { outcome with warnings }
+        | warnings -> attribute ~file ~text { outcome with warnings }
         | exception exn ->
             {
               empty with

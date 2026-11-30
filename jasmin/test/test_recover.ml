@@ -351,7 +351,7 @@ let test_every_dropped_item_is_reported () =
     | _ :: rest ->
         List.for_all2
           (fun (diagnostic : Jide_lang.Diagnostic.t) name ->
-            contains diagnostic.message ("`" ^ name ^ "'"))
+            contains diagnostic.message ("`" ^ name ^ "`"))
           rest [ "broken1"; "broken2" ]
     | [] -> false)
 

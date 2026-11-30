@@ -91,6 +91,7 @@ let test_dummy_location () =
       message = "handmade";
       code = Jide_lang.Code.compiler_warning;
       related = [];
+      source = Jide_lang.Code.Compiler;
     }
   in
   let converted =

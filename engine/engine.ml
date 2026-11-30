@@ -295,7 +295,7 @@ let resolve t path =
   match root t with
   | None -> Error "no workspace root is set"
   | Some root when Filename.is_relative root ->
-      Error (Printf.sprintf "the workspace root is not absolute: %s" root)
+      Error (Printf.sprintf "the workspace root `%s` is not absolute" root)
   | Some root ->
       let root = normalize_absolute root in
       let absolute =
@@ -465,6 +465,7 @@ let warning_span ~(text : string) ~bom (warning : Jide_jasmin.Warnings.t) =
 
 let diagnostic_of_warning ~text ~bom (warning : Jide_jasmin.Warnings.t) =
   Jide_lang.Diagnostic.make ~code:warning.Jide_jasmin.Warnings.code
+    ~source:warning.Jide_jasmin.Warnings.source
     ~related:warning.Jide_jasmin.Warnings.related
     ~severity:Jide_lang.Diagnostic.Warning
     (warning_span ~text ~bom:0 warning)

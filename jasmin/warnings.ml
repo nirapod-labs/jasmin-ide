@@ -31,6 +31,7 @@ type t = {
   message : string;
   code : Jide_lang.Code.t;
   related : Jide_lang.Diagnostic.related list;
+  source : Jide_lang.Code.source;
 }
 
 let with_capture (f : unit -> 'a) : 'a * string =
@@ -174,6 +175,7 @@ let parse ?(file = "") (text : string) : t list =
       message;
       code = Classify.of_warning message;
       related = [];
+      source = Jide_lang.Code.Compiler;
     }
   in
   let rec loop acc pending remaining =
@@ -253,9 +255,9 @@ let span ~(file : string) ~(text : string) (warning : t) : Jide_lang.Span.t =
     gone. *)
 let to_diagnostic ~(file : string) ~(text : string) (warning : t) :
     Jide_lang.Diagnostic.t =
-  Jide_lang.Diagnostic.make ~code:warning.code ~related:warning.related
-    ~severity:Jide_lang.Diagnostic.Warning (span ~file ~text warning)
-    warning.message
+  Jide_lang.Diagnostic.make ~code:warning.code ~source:warning.source
+    ~related:warning.related ~severity:Jide_lang.Diagnostic.Warning
+    (span ~file ~text warning) warning.message
 
 (** [to_diagnostics ~file ~text warnings] converts every warning, in the
     order the compiler printed them.
