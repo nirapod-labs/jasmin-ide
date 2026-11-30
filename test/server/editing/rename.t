@@ -51,6 +51,6 @@ run, so the record prints it as `$ROOT`; every other byte is the server's own.
   2 result {"end":{"character":9,"line":0},"start":{"character":3,"line":0}}
   3 result {"changes":{"file://$ROOT/project/lib.jinc":[{"newText":"lib_call","range":{"end":{"character":9,"line":0},"start":{"character":3,"line":0}}}],"file://$ROOT/project/main.jazz":[{"newText":"lib_call","range":{"end":{"character":12,"line":2},"start":{"character":6,"line":2}}}],"file://$ROOT/project/other.jazz":[{"newText":"lib_call","range":{"end":{"character":12,"line":2},"start":{"character":6,"line":2}}}]}}
   4 error {"code":-32803,"message":"a keyword is not a name a rename can change"}
-  5 error {"code":-32803,"message":"b already names a different declaration (b in $ROOT/project/lib.jinc)"}
+  5 error {"code":-32803,"message":"`b` already names a different declaration, `b` in `lib.jinc`"}
   6 error {"code":-32602,"message":"rename: newName must be one name, with nothing blank in it"}
   7 result null

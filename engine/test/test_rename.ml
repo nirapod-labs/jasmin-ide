@@ -438,7 +438,7 @@ let test_a_keyword_is_not_a_valid_new_name () =
   | Ok _ -> check "new name: a keyword is accepted as a name" false
   | Error reason ->
       check "new name: a keyword is refused, saying what it is"
-        (String.equal reason "fn is not a valid Jasmin identifier")
+        (String.equal reason "`fn` is not a valid Jasmin identifier")
 
 (* An intrinsic is not a declaration: [#spill(x)] is a primitive of the
    compiler, not a name the program introduces. *)
@@ -482,19 +482,19 @@ let test_an_invalid_identifier_is_refused () =
        renamed ~file ~text:variables ~within:"count = a;" ~name:"count"
          ~new_name:"" ()
      with
-    | Error reason -> String.equal reason " is not a valid Jasmin identifier"
+    | Error reason -> String.equal reason "`` is not a valid Jasmin identifier"
     | Ok _ -> false);
   check "invalid: a name starting with a digit is refused"
     (String.equal (refused_for "1count")
-       "1count is not a valid Jasmin identifier");
+       "`1count` is not a valid Jasmin identifier");
   check "invalid: a name with a space is refused"
     (String.equal (refused_for "two words")
-       "two words is not a valid Jasmin identifier");
+       "`two words` is not a valid Jasmin identifier");
   check "invalid: a name with a hyphen is refused"
     (String.equal (refused_for "two-words")
-       "two-words is not a valid Jasmin identifier");
+       "`two-words` is not a valid Jasmin identifier");
   check "invalid: a qualified name is refused"
-    (String.equal (refused_for "A::b") "A::b is not a valid Jasmin identifier");
+    (String.equal (refused_for "A::b") "`A::b` is not a valid Jasmin identifier");
   check "invalid: a valid name is accepted"
     (String.starts_with ~prefix:"accepted" (refused_for "total"))
 
@@ -521,9 +521,9 @@ let test_a_collision_with_a_visible_declaration_is_refused () =
     ("collision: refused, saying " ^ refusal result)
     (match result with
     | Error reason ->
-        String.starts_with ~prefix:"other already names a different declaration"
-          reason
-        && String.ends_with ~suffix:"/work/collision.jazz)" reason
+        String.starts_with
+          ~prefix:"`other` already names a different declaration" reason
+        && String.ends_with ~suffix:"`collision.jazz`" reason
     | Ok _ -> false)
 
 (* The rule has two ends. The scope the resolver built at an occurrence is the
@@ -551,9 +551,9 @@ let test_a_later_declaration_in_the_same_block_is_refused () =
    ^ refusal result)
     (match result with
     | Error reason ->
-        String.starts_with ~prefix:"total already names a different declaration"
-          reason
-        && String.ends_with ~suffix:"/work/later-variable.jazz)" reason
+        String.starts_with
+          ~prefix:"`total` already names a different declaration" reason
+        && String.ends_with ~suffix:"`later-variable.jazz`" reason
     | Ok edits ->
         (* This is what the one-ended rule answered: a second [total] in one
            block, which the compiler warns about. *)
@@ -580,9 +580,9 @@ let test_a_later_function_in_the_same_file_is_refused () =
    ^ refusal result)
     (match result with
     | Error reason ->
-        String.starts_with ~prefix:"bar already names a different declaration"
+        String.starts_with ~prefix:"`bar` already names a different declaration"
           reason
-        && String.ends_with ~suffix:"/work/later-function.jazz)" reason
+        && String.ends_with ~suffix:"`later-function.jazz`" reason
     | Ok edits ->
         Printf.printf "later declaration: accepted, %d edit(s):\n%s\n%!"
           (edit_count edits)
@@ -614,9 +614,9 @@ let test_a_later_declaration_in_a_nested_block_is_refused () =
    ^ refusal result)
     (match result with
     | Error reason ->
-        String.starts_with ~prefix:"total already names a different declaration"
-          reason
-        && String.ends_with ~suffix:"/work/later-nested.jazz)" reason
+        String.starts_with
+          ~prefix:"`total` already names a different declaration" reason
+        && String.ends_with ~suffix:"`later-nested.jazz`" reason
     | Ok _ -> false)
 
 (* The scope a declaration belongs to is not the scope it is visible from. A
@@ -756,9 +756,9 @@ let test_a_function_in_another_namespace_is_a_collision () =
    ^ refusal result)
     (match result with
     | Error reason ->
-        String.starts_with ~prefix:"bar already names a different declaration"
+        String.starts_with ~prefix:"`bar` already names a different declaration"
           reason
-        && String.ends_with ~suffix:"/work/namespace-function.jazz)" reason
+        && String.ends_with ~suffix:"`namespace-function.jazz`" reason
     | Ok _ -> false)
 
 (* A namespace's own name is in none of the compiler's three name spaces: a
@@ -922,7 +922,7 @@ let test_ending_a_duplicate_declaration_is_refused () =
       (Printf.sprintf "duplicate: %s, saying %s" label (refusal result))
       (match result with
       | Error reason ->
-          String.starts_with ~prefix:"value is declared twice in one scope"
+          String.starts_with ~prefix:"`value` is declared twice in one scope"
             reason
           && String.ends_with
                ~suffix:
@@ -1082,12 +1082,10 @@ let test_a_broken_file_in_the_require_closure_refuses () =
    ^ refusal result)
     (match result with
     | Error reason ->
-        String.starts_with
-          ~prefix:
-            "a file the document requires has recovered syntax errors, so no \
-             rename is offered:"
-          reason
-        && String.ends_with ~suffix:library_file reason
+        String.starts_with ~prefix:"the required file `" reason
+        && String.ends_with
+             ~suffix:"` has recovered syntax errors, so no rename is offered"
+             reason
     | Ok _ -> false);
   (* prepareRename refuses for the same reason and with the same message: a
      client is never offered a name the following rename would not write. *)
@@ -1239,14 +1237,40 @@ let test_a_later_declaration_in_a_required_file_is_refused () =
    ^ refusal result)
     (match result with
     | Error reason ->
-        String.starts_with ~prefix:"total already names a different declaration"
-          reason
-        && String.ends_with ~suffix:"/work/lib.jinc)" reason
+        String.starts_with
+          ~prefix:"`total` already names a different declaration" reason
+        && String.ends_with ~suffix:"`lib.jinc`" reason
     | Ok edits ->
         Printf.printf "later declaration: accepted, %d edit(s):\n%s\n%!"
           (edit_count edits)
           (apply cross_file_document edits);
         false)
+
+(* A path in a refusal is written from the directory of the document, as the
+   compiler's places are in a diagnostic, and never as the machine's absolute
+   path: a library in a sibling directory is [../lib/lib.jinc]. *)
+let test_a_refusal_names_a_file_from_the_documents_directory () =
+  let file = "/work/app/cross-file.jazz" in
+  let text =
+    "u32 count = 0;\n\
+     require \"../lib/lib.jinc\"\n\
+     fn f(reg u32 a) -> reg u32 {\n\
+    \  return a;\n\
+     }\n"
+  in
+  let result =
+    renamed
+      ~files:[ ("lib.jinc", cross_file_library) ]
+      ~file ~text ~within:"u32 count = 0;" ~name:"count" ~new_name:"total" ()
+  in
+  check
+    ("relative path: a library in a sibling directory, saying " ^ refusal result)
+    (match result with
+    | Error reason ->
+        String.equal reason
+          "`total` already names a different declaration, `total` in \
+           `../lib/lib.jinc`"
+    | Ok _ -> false)
 
 (* A file that two requires bring in has one text and one meaning at each
    site: [sum.jinc] reads the parameter [N] of whichever namespace requires it.
@@ -1289,12 +1313,12 @@ let test_a_name_in_a_file_two_requires_bring_in_is_refused () =
       why: " ^ refusal result)
     (match result with
     | Error reason ->
-        String.starts_with ~prefix:"N in " reason
+        String.starts_with ~prefix:"`N` in " reason
         && String.ends_with
              ~suffix:
-               "means N when it is read into namespace Short and N when it is \
-                read into namespace Long, so an edit of that file would change \
-                both"
+               "means `N` when it is read into namespace Short and `N` when it \
+                is read into namespace Long, so an edit of that file would \
+                change both"
              reason
     | Ok _ -> false);
   let resolved = resolve ~files file shared_document in
@@ -1415,9 +1439,9 @@ let test_a_name_a_required_file_declares_is_refused () =
       saying where: " ^ refusal result)
     (match result with
     | Error reason ->
-        String.starts_with ~prefix:"total already names a different declaration"
-          reason
-        && String.ends_with ~suffix:"/work/lib.jinc)" reason
+        String.starts_with
+          ~prefix:"`total` already names a different declaration" reason
+        && String.ends_with ~suffix:"`lib.jinc`" reason
     | Ok _ -> false)
 
 (* The other direction: the library's global is renamed to a name the project
@@ -1451,9 +1475,9 @@ let test_a_name_a_project_file_declares_after_the_require_is_refused () =
       require is refused, saying where: " ^ refusal result)
     (match result with
     | Error reason ->
-        String.starts_with ~prefix:"total already names a different declaration"
-          reason
-        && String.ends_with ~suffix:"/work/doc.jazz)" reason
+        String.starts_with
+          ~prefix:"`total` already names a different declaration" reason
+        && String.ends_with ~suffix:"`doc.jazz`" reason
     | Ok _ -> false)
 
 (* A declaration in a file read into two namespaces is one text with two
@@ -1556,7 +1580,7 @@ let test_a_use_the_new_name_would_capture_is_refused () =
     (match result with
     | Error reason ->
         String.equal reason
-          "g already names a different declaration (g in /work/capture.jazz)"
+          "`g` already names a different declaration, `g` in `capture.jazz`"
     | Ok _ -> false);
   (* Where the function does not use the global, the same rename is safe: the
      local shadows a name nothing in the function reads. *)
@@ -1600,7 +1624,7 @@ let test_a_rename_that_would_declare_an_unbound_name_is_refused () =
     (match result with
     | Error reason ->
         String.equal reason
-          "total is used in /work/unbound.jazz with no declaration, and the \
+          "`total` is used in `unbound.jazz` with no declaration, and the \
            rename would give it one"
     | Ok _ -> false)
 
@@ -1615,8 +1639,8 @@ let test_a_reserved_function_name_is_refused () =
   | Error reason ->
       check "reserved: a function cannot take a flag combination's name"
         (String.equal reason
-           "_EQ is a name the compiler reads as a built-in where it is called, \
-            so no function can take it")
+           "`_EQ` is a name the compiler reads as a built-in where it is \
+            called, so no function can take it")
   | Ok _ -> check "reserved: a function took a flag combination's name" false);
   check "reserved: a function cannot take an assertion predicate's name"
     (match
@@ -1652,9 +1676,8 @@ let test_a_syntax_error_in_a_required_file_refuses () =
     (match result with
     | Error reason ->
         String.starts_with
-          ~prefix:"a file the document requires has recovered syntax errors"
+          ~prefix:"the required file `lib.jinc` has recovered syntax errors"
           reason
-        && String.ends_with ~suffix:"/work/lib.jinc" reason
     | Ok _ -> false)
 
 (* When the file with the errors is the document itself, the message says so
@@ -2052,6 +2075,7 @@ let () =
   test_a_variable_renamed_across_its_uses ();
   test_a_function_renamed_with_its_call_sites ();
   test_a_rename_from_a_call_rewrites_the_declaration ();
+  test_a_refusal_names_a_file_from_the_documents_directory ();
   test_a_rename_is_refused_on_a_keyword ();
   test_a_keyword_is_not_a_valid_new_name ();
   test_a_rename_is_refused_on_an_intrinsic ();
