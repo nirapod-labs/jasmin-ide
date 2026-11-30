@@ -291,10 +291,14 @@ let test_intrinsics_after_a_hash () =
       let arm =
         complete_at ~arch:Jide_jasmin.Arch.Arm_m4 (resolved, index) ~byte
       in
-      check "intrinsics: the x86-64 list is the compiler's 167 names"
-        (List.length (labels x86) = 167);
-      check "intrinsics: the arm-m4 list is the compiler's 72 names"
-        (List.length (labels arm) = 72);
+      check "intrinsics: the x86-64 list is every spelling of its table"
+        (List.length (labels x86) = 676);
+      check "intrinsics: the arm-m4 list is every spelling of its table"
+        (List.length (labels arm) = 200);
+      check "intrinsics: a sized spelling is offered"
+        (has_label x86 "VPADD_8u32" && has_label arm "ADDScc");
+      check "intrinsics: the typing forms are offered"
+        (has_label x86 "spill" && has_label arm "declassify");
       check "intrinsics: AESDEC is an x86-64 intrinsic" (has_label x86 "AESDEC");
       check "intrinsics: AESDEC is not an arm-m4 intrinsic"
         (no_label arm "AESDEC");

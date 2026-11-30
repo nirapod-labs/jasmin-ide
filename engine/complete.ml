@@ -176,6 +176,22 @@ let byte_in_snapshot ~before ~now byte =
   else if byte >= ln - suffix then byte - (ln - lb)
   else prefix
 
+(* The names after [#] that the compiler's typing reads itself rather than
+   from the architecture's table: [Pretyping] takes them apart before it looks
+   an intrinsic up, so no table lists them. *)
+let typing_forms = [ "declassify"; "randombytes"; "spill"; "unspill" ]
+
+let after_hash ~arch names =
+  let spellings name =
+    name
+    :: List.filter_map
+         (fun suffix ->
+           if String.equal suffix "" then None
+           else Jide_jasmin.Intrinsics.written_of ~arch ~name ~suffix)
+         (Jide_jasmin.Intrinsics.suffixes_of ~arch name)
+  in
+  List.concat_map spellings names @ typing_forms
+
 let completion ?trigger ?text ~(arch : Jide_jasmin.Adapter.arch)
     ~(index : Index.t) ~(resolve : Resolve.t) ~(byte : int) () =
   let text = Option.value text ~default:index.Index.text in
@@ -190,9 +206,10 @@ let completion ?trigger ?text ~(arch : Jide_jasmin.Adapter.arch)
           (fun key -> { label = key; kind = Annotation_key; detail = None })
           annotation_keys
     | Intrinsics ->
+        let arch = Jide_jasmin.Arch.to_string arch in
         List.map
           (fun name -> { label = name; kind = Intrinsic; detail = None })
-          (Jide_jasmin.Intrinsics.names ~arch:(Jide_jasmin.Arch.to_string arch))
+          (after_hash ~arch (Jide_jasmin.Intrinsics.names ~arch))
     | Names ->
         let scope =
           match

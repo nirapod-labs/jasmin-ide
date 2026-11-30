@@ -176,9 +176,13 @@ let offered_labels (completion : Complete.completion) =
     completion.Complete.items
   |> List.sort_uniq String.compare
 
-(* The names of a compiler's list that a completion with [prefix] keeps. *)
-let expected_intrinsics ~(prefix : string) (names : string list) =
-  List.filter (String.starts_with ~prefix) names
+(* What a completion with [prefix] has to offer after a hash, given the
+   compiler's list of names: every spelling of each name, which the intrinsic
+   harness checks against the compiler one by one, and the typing forms. *)
+let expected_intrinsics ~(arch : string) ~(prefix : string)
+    (names : string list) =
+  Complete.after_hash ~arch names
+  |> List.filter (String.starts_with ~prefix)
   |> List.sort_uniq String.compare
 
 (* The architecture a name of the lists stands for. The lists are read for
@@ -241,7 +245,7 @@ let examine ~(index : Index.t) ~(resolve : Resolve.t) ~(file : string)
                   (Complete.completion ~arch:(arch_of_name arch) ~index ~resolve
                      ~byte ())
               in
-              let expected = expected_intrinsics ~prefix names in
+              let expected = expected_intrinsics ~arch ~prefix names in
               { arch; offered; expected; agrees = offered = expected })
             lists;
       }
@@ -274,10 +278,12 @@ let intrinsic_control (lists : (string * string list) list) =
     offered_labels
       (Complete.completion ~arch:(arch_of_name arch) ~index ~resolve ~byte ())
   in
-  let own (arch, names) = answer arch = expected_intrinsics ~prefix:"" names in
+  let own (arch, names) =
+    answer arch = expected_intrinsics ~arch ~prefix:"" names
+  in
   let differs (arch, _) (other, names) =
     String.equal arch other
-    || answer arch <> expected_intrinsics ~prefix:"" names
+    || answer arch <> expected_intrinsics ~arch:other ~prefix:"" names
   in
   lists <> [] && List.for_all own lists
   && List.for_all (fun left -> List.for_all (differs left) lists) lists
@@ -649,7 +655,9 @@ let selftest () =
       check "selftest: after # the answer is the architecture's list"
         answer.agrees;
       check "selftest: after # the offered names are the table's"
-        (answer.offered = List.sort_uniq String.compare names)
+        (answer.offered
+        = List.sort_uniq String.compare
+            (Complete.after_hash ~arch:"x86-64" names))
   | _ -> check "selftest: after # the position is an intrinsic position" false);
   (* The negative control of the comparison: a list with one name added is a
      difference, and so is a list with one name taken away. *)

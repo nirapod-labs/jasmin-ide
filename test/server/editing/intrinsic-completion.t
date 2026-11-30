@@ -26,7 +26,7 @@ paths are the test's own, so nothing machine-specific is recorded.
   $ ../../client/jide_test_client.exe --server ../../../lsp-server/native/main.exe --timeout 3000 session.txt > replies.txt 2> server.err; echo "status $?"
   status 0
   $ grep '^2 result' replies.txt | grep -o '"label":"[^"]*"' | wc -l | tr -d ' '
-  72
+  200
   $ grep '^2 result' replies.txt | grep -o '"label":"CLZ"' | wc -l | tr -d ' '
   1
   $ grep '^2 result' replies.txt | grep -o '"label":"AESDEC"' | wc -l | tr -d ' '
@@ -34,7 +34,7 @@ paths are the test's own, so nothing machine-specific is recorded.
   $ grep '^2 result' replies.txt | grep -o '"label":"fn"' | wc -l | tr -d ' '
   0
   $ grep '^3 result' replies.txt | grep -o '"label":"[^"]*"' | wc -l | tr -d ' '
-  167
+  676
   $ grep '^3 result' replies.txt | grep -o '"label":"AESDEC"' | wc -l | tr -d ' '
   1
   $ grep '^3 result' replies.txt | grep -o '"label":"CLZ"' | wc -l | tr -d ' '
