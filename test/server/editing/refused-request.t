@@ -28,5 +28,5 @@ is refused rather than answered with an edit that would rename nothing.
   3 error {"code":-32803,"message":"rename: the document is not open: file:///tmp/never-opened.jazz"}
   4 error {"code":-32602,"message":"rename: newName must be one name, with nothing blank in it"}
   5 error {"code":-32602,"message":"position.line and position.character must not be negative"}
-  6 error {"code":-32602,"message":"lsp/src/types.ml.CompletionParams.t_of_yojson: the following record elements were undefined: position textDocument"}
+  6 error {"code":-32602,"message":"invalid parameters for textDocument/completion"}
   7 result null
