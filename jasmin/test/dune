@@ -37,3 +37,8 @@
  (name test_classify)
  (modules test_classify)
  (libraries jide_jasmin jide_lang jasmin.jasmin))
+
+(test
+ (name test_related)
+ (modules test_related)
+ (libraries jide_jasmin jide_lang jasmin.jasmin unix))

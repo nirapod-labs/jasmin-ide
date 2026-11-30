@@ -1297,6 +1297,64 @@ let test_the_check_reads_an_open_buffer () =
       check_bool "buffer: the unsaved rename reaches the entry"
         (diagnostics_of engine ~uri:entry <> []))
 
+(* A duplicate whose first declaration is in a required file points at it. The
+   place is written in that file's own text, and under the spelling the client
+   opened the file with when it has it open. *)
+let test_a_duplicate_points_into_the_file_that_declared_it () =
+  with_temp_dir (fun directory ->
+      let entry = Filename.concat directory "entry.jazz" in
+      let lib = Filename.concat directory "lib.jinc" in
+      let entry_text = "require \"lib.jinc\"\n\nfn f() { }\n" in
+      write_file entry entry_text;
+      write_file lib "// the library\n\nfn f() { }\n";
+      let engine = Engine.create () in
+      let uri = uri_of_path entry in
+      open_text engine ~uri ~version:1 entry_text;
+      let related_of engine =
+        match
+          List.filter
+            (fun (d : Jide_lang.Diagnostic.t) ->
+              Jide_lang.Diagnostic.code_name d = Some "duplicate-function")
+            (diagnostics_of engine ~uri)
+        with
+        | [ diagnostic ] -> diagnostic.Jide_lang.Diagnostic.related
+        | _ -> []
+      in
+      (match related_of engine with
+      | [
+       {
+         Jide_lang.Diagnostic.place =
+           Jide_lang.Diagnostic.Elsewhere { uri = elsewhere; start; stop };
+         message;
+       };
+      ] ->
+          check_string "related: the file's own uri" (uri_of_path lib) elsewhere;
+          check_int "related: the declaration is on the third line" 2
+            start.Jide_lang.Position.line;
+          check_int "related: it starts at the first column" 0
+            start.Jide_lang.Position.character;
+          check_int "related: it ends on the same line" 2
+            stop.Jide_lang.Position.line;
+          check_string "related: the message" "first declared here" message
+      | _ -> fail "related: one place in the library");
+      (* The client has the library open under another spelling of its path. *)
+      let spelled = "file://" ^ Filename.dirname lib ^ "/./lib.jinc" in
+      ignore spelled;
+      let engine = Engine.create () in
+      let lib_uri = uri_of_path lib in
+      open_text engine ~uri ~version:1 entry_text;
+      open_text engine ~uri:lib_uri ~version:3 "// the library\n\nfn f() { }\n";
+      match related_of engine with
+      | [
+       {
+         Jide_lang.Diagnostic.place = Jide_lang.Diagnostic.Elsewhere { uri; _ };
+         _;
+       };
+      ] ->
+          check_string "related: an open file keeps the client's spelling"
+            lib_uri uri
+      | _ -> fail "related: one place in the open library")
+
 let test_a_changed_buffer_makes_the_analysis_stale () =
   with_entry_and_lib (fun engine ~entry ~lib ~lib_path:_ ->
       open_text engine ~uri:entry ~version:1 entry_calling_f;
@@ -1444,6 +1502,8 @@ let () =
   test "the snapshot of a broken file" test_snapshot_of_a_broken_file;
   test "a required file keeps its own uri"
     test_a_required_file_keeps_its_own_uri;
+  test "a duplicate points into the file that declared it"
+    test_a_duplicate_points_into_the_file_that_declared_it;
   test "open and read back" test_open_and_read_back;
   test "change and read the new text" test_change_and_read_the_new_text;
   test "close and read from disk" test_close_then_read_from_disk;

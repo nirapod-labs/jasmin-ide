@@ -465,9 +465,11 @@ let warning_span ~(text : string) ~bom (warning : Jide_jasmin.Warnings.t) =
 
 let diagnostic_of_warning ~text ~bom (warning : Jide_jasmin.Warnings.t) =
   Jide_lang.Diagnostic.make ~code:warning.Jide_jasmin.Warnings.code
+    ~related:warning.Jide_jasmin.Warnings.related
     ~severity:Jide_lang.Diagnostic.Warning
-    (warning_span ~text ~bom warning)
+    (warning_span ~text ~bom:0 warning)
     warning.Jide_jasmin.Warnings.message
+  |> fun diagnostic -> Jide_lang.Diagnostic.shift diagnostic bom
 
 let rank (diagnostic : Jide_lang.Diagnostic.t) =
   match diagnostic.Jide_lang.Diagnostic.severity with
@@ -518,6 +520,27 @@ let required_uri t ~(document : Document.t) (file : string) =
   | Some open_document -> Document.uri open_document
   | None -> uri
 
+(* The uri a related place in another file is published under: the one the
+   client opened the file with, when it has it open, so the editor finds the
+   place in the buffer it shows and not in a second copy of the file named by
+   a different spelling. *)
+let respell_related t (diagnostic : Jide_lang.Diagnostic.t) =
+  let respell (related : Jide_lang.Diagnostic.related) =
+    match related.place with
+    | Jide_lang.Diagnostic.Elsewhere { uri; start; stop } -> (
+        match Hashtbl.find_opt t.documents (key_of uri) with
+        | Some open_document ->
+            {
+              related with
+              place =
+                Jide_lang.Diagnostic.Elsewhere
+                  { uri = Document.uri open_document; start; stop };
+            }
+        | None -> related)
+    | Jide_lang.Diagnostic.Here _ -> related
+  in
+  { diagnostic with related = List.map respell diagnostic.related }
+
 (* The files the check reached through a [require] that hold an error, each
    under the uri it is published by. The diagnostics are sorted as the
    document's are, so a caller publishes one file's set in source order. *)
@@ -530,7 +553,7 @@ let required_of_check t ~(document : Document.t)
         text = entry.Jide_jasmin.Adapter.text;
         diagnostics =
           List.stable_sort compare_diagnostics
-            entry.Jide_jasmin.Adapter.diagnostics;
+            (List.map (respell_related t) entry.Jide_jasmin.Adapter.diagnostics);
       })
     result.Jide_jasmin.Adapter.required
 
@@ -895,7 +918,8 @@ let analyse t ~uri (document : Document.t) key =
             ~call_conv:settings.call_conv ~file ~text:body ~idirs:settings.idirs
         with
         | result ->
-            ( diagnostics_of_check ~bom ~file ~text:body result,
+            ( List.map (respell_related t)
+                (diagnostics_of_check ~bom ~file ~text:body result),
               result.Jide_jasmin.Adapter.facts,
               required_of_check t ~document result )
         | exception exn ->

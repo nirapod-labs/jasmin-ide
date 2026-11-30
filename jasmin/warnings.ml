@@ -30,6 +30,7 @@ type t = {
   end_column : int;
   message : string;
   code : Jide_lang.Code.t;
+  related : Jide_lang.Diagnostic.related list;
 }
 
 let with_capture (f : unit -> 'a) : 'a * string =
@@ -172,6 +173,7 @@ let parse ?(file = "") (text : string) : t list =
       end_column;
       message;
       code = Classify.of_warning message;
+      related = [];
     }
   in
   let rec loop acc pending remaining =
@@ -251,7 +253,7 @@ let span ~(file : string) ~(text : string) (warning : t) : Jide_lang.Span.t =
     gone. *)
 let to_diagnostic ~(file : string) ~(text : string) (warning : t) :
     Jide_lang.Diagnostic.t =
-  Jide_lang.Diagnostic.make ~code:warning.code
+  Jide_lang.Diagnostic.make ~code:warning.code ~related:warning.related
     ~severity:Jide_lang.Diagnostic.Warning (span ~file ~text warning)
     warning.message
 

@@ -49,3 +49,21 @@ val plain_locations : file:string -> string -> string
     name, a comma, the word [line], a number and the columns in brackets. Any
     other quoted text is left as it is, and so is a location whose file name
     is empty. *)
+
+type place = {
+  file : string;  (** The path as the compiler printed it. *)
+  line : int;  (** The first line, counted from 1. *)
+  start_column : int;  (** Bytes from the start of that line, from 0. *)
+  last_line : int;
+      (** The last line: the first when the place is on one line. *)
+  end_column : int;  (** Bytes from the start of the last line. *)
+}
+(** A place the compiler wrote into one of its messages, as [Location.tostring]
+    writes it. *)
+
+val places : string -> place list
+(** [places message] is every place in [message], in the order they are
+    written. It reads what {!plain_locations} rewrites, so the two agree on
+    what a place is: a quoted file name, a comma, the word [line], a number
+    and the columns in brackets, with a second line when the place has two.
+    Any other quoted text is not a place. *)

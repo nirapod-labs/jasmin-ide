@@ -58,4 +58,5 @@ let check :
   let module A = (val module_of arch call_conv) in
   let module K = Check.Make (A) in
   let result = K.check ~resolve ~context ~file ~text ~idirs in
+  let result = Check.add_related ~resolve ~file ~text result in
   if raw_locations then result else Check.plain_locations ~file result

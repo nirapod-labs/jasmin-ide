@@ -120,3 +120,70 @@ let plain_locations ~(file : string) (message : string) : string =
   in
   loop 0;
   Buffer.contents buffer
+
+(* The places themselves, for the diagnostics that point at another place. *)
+
+type place = {
+  file : string;
+  line : int;
+  start_column : int;
+  last_line : int;
+  end_column : int;
+}
+
+(* [(a)] or [(a-b)] at [index]: the first column, the last and where the group
+   ends. A group of one column ends where it starts. *)
+let column_values s index =
+  let* index = expect s index " (" in
+  let* first, index = digits_from s index in
+  let last, index =
+    match expect s index "-" with
+    | Some after -> (
+        match digits_from s after with
+        | Some (last, stop) -> (last, stop)
+        | None -> (first, index))
+    | None -> (first, index)
+  in
+  let* stop = expect s index ")" in
+  Some (first, last, stop)
+
+(* The part after the file name, read as [position] reads it, with its
+   values: the first line and column, the last line and column, and where the
+   text of the place ends. *)
+let place_values s index =
+  let* index = expect s index "\", line " in
+  let* line, index = digits_from s index in
+  let* start_column, end_column, index = column_values s index in
+  match expect s index " to line " with
+  | None -> Some (line, start_column, line, end_column, index)
+  | Some after -> (
+      match digits_from s after with
+      | None -> Some (line, start_column, line, end_column, index)
+      | Some (last_line, stop) -> (
+          match column_values s stop with
+          | Some (_, last_column, stop) ->
+              Some (line, start_column, last_line, last_column, stop)
+          | None -> Some (line, start_column, line, end_column, index)))
+
+let places (message : string) : place list =
+  let length = String.length message in
+  let rec loop found index =
+    if index >= length then List.rev found
+    else if message.[index] <> '"' then loop found (index + 1)
+    else
+      match String.index_from_opt message (index + 1) '"' with
+      | None -> List.rev found
+      | Some close -> (
+          let name = String.sub message (index + 1) (close - index - 1) in
+          match
+            if name = "" || String.contains name '\n' then None
+            else place_values message close
+          with
+          | None -> loop found (index + 1)
+          | Some (line, start_column, last_line, end_column, stop) ->
+              loop
+                ({ file = name; line; start_column; last_line; end_column }
+                :: found)
+                stop)
+  in
+  loop [] 0

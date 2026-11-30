@@ -90,6 +90,7 @@ let test_dummy_location () =
       end_column = 5;
       message = "handmade";
       code = Jide_lang.Code.compiler_warning;
+      related = [];
     }
   in
   let converted =

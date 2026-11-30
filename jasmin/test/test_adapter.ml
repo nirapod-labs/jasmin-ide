@@ -1641,6 +1641,7 @@ let test_places_in_messages () =
               end_column = 2;
               message;
               code = Jide_lang.Code.compiler_warning;
+              related = [];
             };
             {
               Jide_jasmin.Warnings.file = "";
@@ -1649,6 +1650,7 @@ let test_places_in_messages () =
               end_column = 0;
               message;
               code = Jide_lang.Code.compiler_warning;
+              related = [];
             };
           ];
         required =

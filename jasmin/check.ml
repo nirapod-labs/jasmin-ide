@@ -65,6 +65,155 @@ let plain_locations ~(file : string) (result : result) : result =
         result.required;
   }
 
+(** What a message that names an earlier place says there, by the code of the
+    diagnostic: the compiler writes the place into the text of a duplicate
+    and of a type that is refused as an array element, and nowhere else. *)
+let earlier_place (code : Jide_lang.Code.t) =
+  if
+    code = Jide_lang.Code.duplicate_function
+    || code = Jide_lang.Code.duplicate_alias
+    || code = Jide_lang.Code.duplicate_variable
+  then Some "first declared here"
+  else if code = Jide_lang.Code.invalid_array_element then
+    Some "type declared here"
+  else None
+
+(** The bytes a compiler place covers in [text]: the first byte of its line
+    plus its column, each clamped to the line, as {!Warnings.span} reads the
+    place a warning prints.
+
+    The compiler's location of an item starts where the previous token ended,
+    so it opens with the blank lines and the comments before the item, and a
+    range that began on the line above a declaration would point at nothing.
+    The blanks and the comments at the start are skipped, so the place starts
+    on the first byte of the declaration. *)
+let bytes_of_place (text : string) (place : Locate.place) =
+  let index = Jide_lang.Line_index.create text in
+  let byte ~line ~column =
+    let line = max 0 (line - 1) in
+    let start = Jide_lang.Line_index.line_start index line in
+    let limit = Jide_lang.Line_index.line_end index line - start in
+    start + min (max column 0) limit
+  in
+  let start_byte = byte ~line:place.line ~column:place.start_column in
+  let end_byte =
+    max start_byte (byte ~line:place.last_line ~column:place.end_column)
+  in
+  let length = String.length text in
+  let rec skip at =
+    if at >= end_byte then at
+    else
+      match text.[at] with
+      | ' ' | '\t' | '\n' | '\r' -> skip (at + 1)
+      | '/' when at + 1 < length && text.[at + 1] = '/' -> (
+          match String.index_from_opt text at '\n' with
+          | Some line_end -> skip (line_end + 1)
+          | None -> length)
+      | '/' when at + 1 < length && text.[at + 1] = '*' ->
+          let rec close from =
+            if from + 1 >= length then length
+            else if text.[from] = '*' && text.[from + 1] = '/' then from + 2
+            else close (from + 1)
+          in
+          skip (close (at + 2))
+      | _ -> at
+  in
+  let skipped = skip start_byte in
+  Jide_lang.Span.make
+    ~start_byte:(if skipped < end_byte then skipped else start_byte)
+    ~end_byte
+
+(** [related_of ~resolve ~file ~text code message] is the place [message]
+    writes for [code], as a related place of a diagnostic of [file], whose
+    bytes are [text]. A place in [file] is a span of [text]. A place in
+    another file is read from that file ([resolve] gives its bytes) and
+    written in the protocol's positions, so it needs nothing from the reader
+    of the diagnostic; a file that cannot be read leaves no related place,
+    because there is nowhere to point. *)
+let related_of ~(resolve : string -> string option) ~(file : string)
+    ~(text : string) (code : Jide_lang.Code.t) (message : string) :
+    Jide_lang.Diagnostic.related list =
+  match earlier_place code with
+  | None -> []
+  | Some label -> (
+      match Locate.places message with
+      | [] -> []
+      | place :: _ -> (
+          let named = Locate.normalise_path place.Locate.file in
+          if String.equal named (Locate.normalise_path file) then
+            [
+              {
+                Jide_lang.Diagnostic.place =
+                  Jide_lang.Diagnostic.Here (bytes_of_place text place);
+                message = label;
+              };
+            ]
+          else
+            match resolve named with
+            | None -> []
+            | Some other ->
+                let index = Jide_lang.Line_index.create other in
+                let span = bytes_of_place other place in
+                [
+                  {
+                    Jide_lang.Diagnostic.place =
+                      Jide_lang.Diagnostic.Elsewhere
+                        {
+                          uri =
+                            Jide_lang.Uri.to_string
+                              (Jide_lang.Uri.of_path named);
+                          start =
+                            Jide_lang.Line_index.position_of_byte index
+                              span.Jide_lang.Span.start_byte;
+                          stop =
+                            Jide_lang.Line_index.position_of_byte index
+                              span.Jide_lang.Span.end_byte;
+                        };
+                    message = label;
+                  };
+                ]))
+
+(** [add_related ~resolve ~file ~text result] is [result] with the earlier
+    place of each duplicate declaration attached to it. It reads the places
+    out of the compiler's own text, so it has to run before
+    {!plain_locations} rewrites them; the places of a diagnostic of a
+    required file are relative to that file's own bytes. *)
+let add_related ~(resolve : string -> string option) ~(file : string)
+    ~(text : string) (result : result) : result =
+  let diagnostic ~file ~text (diagnostic : Jide_lang.Diagnostic.t) =
+    match diagnostic.code with
+    | None -> diagnostic
+    | Some code ->
+        let related = related_of ~resolve ~file ~text code diagnostic.message in
+        { diagnostic with related = diagnostic.related @ related }
+  in
+  {
+    result with
+    diagnostics = List.map (diagnostic ~file ~text) result.diagnostics;
+    warnings =
+      List.map
+        (fun (warning : Warnings.t) ->
+          if String.equal warning.file "" || String.equal warning.file file then
+            {
+              warning with
+              related =
+                related_of ~resolve ~file ~text warning.code warning.message;
+            }
+          else warning)
+        result.warnings;
+    required =
+      List.map
+        (fun (required : required) ->
+          {
+            required with
+            diagnostics =
+              List.map
+                (diagnostic ~file:required.file ~text:required.text)
+                required.diagnostics;
+          })
+        result.required;
+  }
+
 (** The most diagnostics one check returns, syntax and typing together. *)
 let max_diagnostics = 200
 

@@ -71,6 +71,7 @@ let warning ?(file = "") ?(line = 1) ?(start_column = 0) ?(end_column = 0)
     end_column;
     message;
     code = Jide_lang.Code.compiler_warning;
+    related = [];
   }
 
 let test_defaults () =

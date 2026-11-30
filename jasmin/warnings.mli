@@ -26,6 +26,9 @@ type t = {
       (** The kind of warning, from {!Classify.of_warning}. The compiler does
           not say which of its warning kinds printed a message, so this is
           read back from the message. *)
+  related : Jide_lang.Diagnostic.related list;
+      (** Further places. {!parse} gives none: the check adds the earlier
+          declaration a duplicate names, which needs the files. *)
 }
 (** One warning as the printer wrote it, with the [.<uid>] suffix of the
     message stripped: the compiler adds one to the name of an unused
