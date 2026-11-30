@@ -45,7 +45,9 @@ their input isn't set: `oracle` without `JASMINC`, `editor-code` without
 `JASMIN_TM_CORPUS` (a Jasmin release tree for the TextMate corpus check) and
 `zed-queries` without `JASMIN_GRAMMAR_DIR` (a `tree-sitter-jasmin` checkout).
 `editor-vscode` downloads a VS Code build and never skips, unless
-`JASMIN_ALLOWED_SKIPS=editor-vscode` says so.
+`JASMIN_ALLOWED_SKIPS=editor-vscode` says so. With `STRICT=1`, which CI
+sets, a missing input fails the step instead of skipping it, and
+`make workflows` fails when actionlint or zizmor is not installed.
 
 ## Comparing with the compiler
 
@@ -99,12 +101,58 @@ a keystroke and a request on the largest files. Numbers are worth something
 only on an idle machine, so `bench/run.sh` refuses to start while a build
 runs and asks for `JASMIN_BENCH_NO_WINDOW=1` when no timing window is held.
 
+## Continuous integration
+
+Four workflows in `.github/workflows/` run the same `make` targets as this
+page. CI sets `STRICT=1`, so a step that would skip fails instead.
+
+| Workflow | Runs | Does |
+|---|---|---|
+| `build.yml` | on every push and pull request | the jobs in the next table |
+| `nightly.yml` | every day at 03:00 UTC | every corpus comparison, the context corpus, 30 minutes of fuzzing and a dry run of the release build |
+| `edge.yml` | Mondays at 04:00 UTC | the server against upstream Jasmin `main`, as the next section describes |
+| `release.yml` | on a `v*` tag | the release, as `docs/release.md` describes |
+
+A change that touches only `docs/`, `changes/`, issue templates or `.md` files
+runs `lint` and skips the other jobs of `build.yml`. A push to `main` and a
+manual run always run every job. `ci-ok` waits for the other jobs and passes
+when each one passed or was skipped. It's the one check a branch rule needs.
+
+| Job | Checks | Rerun with |
+|---|---|---|
+| `lint` | the version files agree, actionlint and zizmor accept the workflows, and every commit of a pull request has a `Signed-off-by` | `make version-check workflows STRICT=1` |
+| `server` | build, format, tests and a corpus smoke run on Linux x86-64, Linux arm64 and macOS with the locked dependencies, and on Linux with OCaml 5.3 and the newest packages | `make build bench-build fmt test`, then `scripts/corpus-smoke.sh <server> <release tree>` |
+| `oracle` | the corpus comparisons above, against the `jasminc` of the release in `vendor/jasmin.lock` | `make build oracle parity parity-uses calls intrinsics intrinsic-arity fuzz STRICT=1` with `CORPUS` and `JASMINC` |
+| `vscode` | the TextMate grammar over the corpus, and the extension in a VS Code window under `xvfb` | `make editor-code editor-vscode STRICT=1` with `JASMIN_TM_CORPUS` and `JASMIN_LSP` |
+| `zed` | the wasm build, and the queries on the grammar at the commit `editor/zed/extension.toml` pins | `make editor-zed zed-queries STRICT=1` with `JASMIN_GRAMMAR_DIR` |
+
+To get the same inputs as CI, `scripts/ci-corpus.sh <directory>` clones the
+Jasmin release that `vendor/jasmin.lock` names. `CORPUS` is its
+`compiler/tests`, and `JASMIN_TM_CORPUS` is the whole tree.
+`scripts/ci-jasminc.sh <directory>` builds that release's compiler in an opam
+root of its own and leaves `jasminc` in `<directory>/jasminc/bin`.
+`JASMIN_LSP` is the server binary the extension starts, and
+`JASMIN_GRAMMAR_DIR` is a `tree-sitter-jasmin` checkout at the pinned commit.
+
+The nightly run adds the slow comparisons: `parity-tree` with `JASMIN2TEX`,
+`parity-mutants`, `completion-scope`, `rename` and `mutation`. It also runs
+`make context` on a pinned libjade commit, and `make fuzz` with
+`FUZZ_SECONDS=1800` and a new `FUZZ_SEED` every night. Its dry run builds
+every release file for the version `0.0.0-nightly`, the same way
+`release.yml` does for a tag, and publishes nothing.
+
+When a nightly or edge run on `main` fails, the workflow opens an issue
+labelled `ci-nightly` or `ci-edge`, and the next passing run closes it. The
+edge run also fails as soon as upstream moves off the Rocq and mathcomp
+versions the workflow installs, and its log names the new ones.
+
 ## The edge channel
 
 The release channel builds against the tarball `vendor/jasmin.lock` pins. The
 edge channel builds against upstream `main`, which has no release tarball, so
 you make one from a checkout. That needs Rocq and the libraries the proofs
-use; `.github/workflows/edge.yml` installs the versions upstream names.
+use. `.github/workflows/edge.yml` installs Rocq 9.0 and mathcomp 2.4.0, the
+versions upstream's own CI builds with.
 
 ```
 make -C <jasmin checkout>/compiler CIL dist
@@ -145,5 +193,5 @@ editor/zed/          the Zed extension and its queries
 test/                cram suites and the corpus comparisons
 fuzz/, bench/        the fuzzers and the benchmark
 vendor/              the script that assembles the Jasmin library
-scripts/             the release scripts (docs/release.md)
+scripts/             the CI and release scripts, see docs/release.md
 ```
