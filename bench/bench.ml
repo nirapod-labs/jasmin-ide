@@ -608,6 +608,8 @@ let completion_item_of (item : Jide_engine.Complete.item) :
     documentation = None;
     insert_text = None;
     sort_text = None;
+    filter_text = None;
+    text_edit = None;
   }
 
 let completion_of (completion : Jide_engine.Complete.completion) :

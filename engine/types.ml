@@ -44,6 +44,16 @@ type completion_kind =
   | Snippet
   | Text
 
+(* A replacement of the typed word, in the protocol's own positions: the
+   engine's completion has the document at hand and the protocol layer's
+   completion answer has not, so the range is converted where the document is
+   known. *)
+type completion_edit = {
+  start : Jide_lang.Position.t;
+  stop : Jide_lang.Position.t;
+  new_text : string;
+}
+
 type completion_item = {
   label : string;
   kind : completion_kind;
@@ -51,6 +61,8 @@ type completion_item = {
   documentation : markdown option;
   insert_text : string option;
   sort_text : string option;
+  filter_text : string option;
+  text_edit : completion_edit option;
 }
 
 type signature_parameter = { label : string; documentation : markdown option }

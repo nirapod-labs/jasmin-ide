@@ -158,7 +158,8 @@ let test_delay_of_initialize () =
 
 let markdown value = { Jide_engine.Types.value }
 
-let item ?detail ?documentation ?insert_text ?sort_text ~label ~kind () =
+let item ?detail ?documentation ?insert_text ?sort_text ?filter_text ?text_edit
+    ~label ~kind () =
   {
     Jide_engine.Types.label;
     kind;
@@ -166,6 +167,8 @@ let item ?detail ?documentation ?insert_text ?sort_text ~label ~kind () =
     documentation;
     insert_text;
     sort_text;
+    filter_text;
+    text_edit;
   }
 
 let parameter ?documentation label = { Jide_engine.Types.label; documentation }
@@ -190,6 +193,21 @@ let test_completion () =
            ~sort_text:"0001add" ();
        ])
     {|[{"label":"add","kind":3,"detail":"fn add(reg u64 a, reg u64 b) -> reg u64","documentation":{"kind":"markdown","value":"twice"},"insertText":"add","sortText":"0001add"}]|};
+  check_json "completion: the filter text and the edit of the typed word"
+    (Jide_controller.Json_conv.completion_json
+       [
+         item ~label:"SHA_ROUNDS" ~kind:Jide_engine.Types.Variable_
+           ~sort_text:"000SHA_ROUNDS" ~filter_text:"SHA_ROUNDS"
+           ~text_edit:
+             {
+               Jide_engine.Types.start =
+                 Jide_lang.Position.make ~line:3 ~character:6;
+               stop = Jide_lang.Position.make ~line:3 ~character:9;
+               new_text = "SHA_ROUNDS";
+             }
+           ();
+       ])
+    {|[{"label":"SHA_ROUNDS","kind":6,"sortText":"000SHA_ROUNDS","filterText":"SHA_ROUNDS","textEdit":{"range":{"start":{"line":3,"character":6},"end":{"line":3,"character":9}},"newText":"SHA_ROUNDS"}}]|};
   check_json "completion: no item is an empty list, not null"
     (Jide_controller.Json_conv.completion_json [])
     {|[]|};

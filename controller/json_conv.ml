@@ -91,7 +91,18 @@ let completion_kind_json (kind : Jide_engine.Types.completion_kind) =
     | Snippet -> 15
     | Text -> 1)
 
-(* Only [label] and [kind] are always there. The four optional fields are
+let completion_edit_json (edit : Jide_engine.Types.completion_edit) =
+  `Assoc
+    [
+      ( "range",
+        `Assoc
+          [
+            ("start", position_json edit.start); ("end", position_json edit.stop);
+          ] );
+      ("newText", `String edit.new_text);
+    ]
+
+(* Only [label] and [kind] are always there. The optional fields are
    written when the engine has them and left out when it does not, because
    the protocol reads an absent field and a null one differently: an absent
    [detail] is "no detail", a null one is a detail that is null. *)
@@ -105,7 +116,9 @@ let completion_item_json (item : Jide_engine.Types.completion_item) =
     @ optional "detail" (fun text -> `String text) item.detail
     @ optional "documentation" markup_json item.documentation
     @ optional "insertText" (fun text -> `String text) item.insert_text
-    @ optional "sortText" (fun text -> `String text) item.sort_text)
+    @ optional "sortText" (fun text -> `String text) item.sort_text
+    @ optional "filterText" (fun text -> `String text) item.filter_text
+    @ optional "textEdit" completion_edit_json item.text_edit)
 
 let completion_json (items : Jide_engine.Types.completion_item list) =
   `List (List.map completion_item_json items)
