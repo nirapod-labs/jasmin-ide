@@ -81,8 +81,9 @@ should be analysed, reported and survived. So these count as vulnerabilities:
 
 No release has been published yet. Once one is:
 
-- every release file carries a SHA-256 file beside it, and a build attestation
-  that verifies against the signed tag;
+- `SHA256SUMS` lists every release file with its SHA-256, and every file has
+  a build attestation that `gh attestation verify` checks against this
+  repository;
 - the Zed extension refuses to run a server it downloaded unless the file's
   SHA-256 equals the digest compiled into the extension. A file that doesn't
   match is deleted and the failure is reported.
