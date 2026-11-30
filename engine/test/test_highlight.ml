@@ -219,6 +219,64 @@ let test_nothing_to_highlight () =
        ~within:"r = A::mul(x);" ~name:"A"
     = [])
 
+(* The highlights of a snapshot built from an older text are mapped onto the
+   text being edited. A line typed before the occurrences moves every span
+   after it and leaves the one before it, and each span still reads as the
+   name in the current text. *)
+let replace_first text ~this ~by =
+  match byte_of text this with
+  | None ->
+      incr failures;
+      Printf.printf "FAIL test bug: %s is not in the text\n%!" this;
+      text
+  | Some start ->
+      String.sub text 0 start ^ by
+      ^ String.sub text
+          (start + String.length this)
+          (String.length text - start - String.length this)
+
+let in_text ~file ~snapshot_text ~text ~within ~name =
+  let resolved = resolve file snapshot_text in
+  Jide_engine.Highlight.in_text ~text ~index:(index_of resolved file)
+    ~resolve:resolved ~byte:(byte text ~within ~name)
+
+let test_highlights_follow_the_edited_text () =
+  let file = "/work/variables.jazz" in
+  let typed =
+    replace_first variables ~this:"  count = a;"
+      ~by:"  // a comment\n  count = a;"
+  in
+  let moved =
+    in_text ~file ~snapshot_text:variables ~text:typed ~within:"count = a;"
+      ~name:"count"
+  in
+  check "edited: the same five occurrences"
+    (words typed moved = [ "count"; "count"; "count"; "count"; "count" ]);
+  check "edited: the kinds are kept"
+    (kinds moved = Jide_engine.Highlight.[ Text; Write; Write; Read; Read ]);
+  let unchanged =
+    in_text ~file ~snapshot_text:variables ~text:variables ~within:"count = a;"
+      ~name:"count"
+  in
+  check "same text: the answer of [at]"
+    (words variables unchanged = [ "count"; "count"; "count"; "count"; "count" ])
+
+(* An occurrence the edit overlaps is dropped, because the bytes it named are
+   gone; the others are shifted or kept. *)
+let test_an_overlapped_occurrence_is_dropped () =
+  let file = "/work/variables.jazz" in
+  let typed =
+    replace_first variables ~this:"count = count + a;" ~by:"cnt = count + a;"
+  in
+  let moved =
+    in_text ~file ~snapshot_text:variables ~text:typed ~within:"return count;"
+      ~name:"count"
+  in
+  check "overlap: one occurrence fewer"
+    (words typed moved = [ "count"; "count"; "count"; "count" ]);
+  check "overlap: the kinds of the others are kept"
+    (kinds moved = Jide_engine.Highlight.[ Text; Write; Read; Read ])
+
 let () =
   test_only_the_same_identity ();
   test_reads_and_writes ();
@@ -226,6 +284,8 @@ let () =
   test_a_function_highlights_its_declaration_and_call ();
   test_a_qualified_name_highlights_its_last_segment ();
   test_nothing_to_highlight ();
+  test_highlights_follow_the_edited_text ();
+  test_an_overlapped_occurrence_is_dropped ();
   if !failures = 0 then print_endline "all highlight tests passed"
   else (
     Printf.printf "%d highlight test(s) failed\n" !failures;

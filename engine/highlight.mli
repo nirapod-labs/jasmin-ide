@@ -28,3 +28,21 @@ val at : index:Index.t -> resolve:Resolve.t -> byte:int -> highlight list
     of the same label. A namespace's own name is not highlighted: a qualified
     name carries one range for the whole name, so the occurrences a client
     would want lit are not the ones the index can name by that identity. *)
+
+val in_text :
+  text:string ->
+  index:Index.t ->
+  resolve:Resolve.t ->
+  byte:int ->
+  highlight list
+(** [in_text ~text ~index ~resolve ~byte] is {!at} for a snapshot built from an
+    older text than [text], the document's current one, with [byte] and the
+    spans in [text]'s coordinates.
+
+    The two texts are compared once: their common prefix and common suffix
+    leave one edited region. A [byte] before the region, or in it, is the same
+    byte of the snapshot's text, or the region's start, and one after it moves
+    back by the change in length. A highlight that ends before the region keeps
+    its span, one that starts after it moves by the change in length, and one
+    that overlaps the region is dropped, because the bytes it named are gone.
+    With equal texts it is {!at}. *)

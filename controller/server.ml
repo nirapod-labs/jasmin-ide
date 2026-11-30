@@ -650,9 +650,10 @@ let uri_of_text_document (text_document : Lsp.Types.TextDocumentIdentifier.t) =
    check it forced, then the one reply. A document the server does not hold
    is not checked: there is nothing to check, and the answer is the empty
    one. With [~snapshot:true] a document that has a snapshot is not checked
-   either. Completion and signature help come every keystroke, and a check of
-   a file inside a large entry takes hundreds of milliseconds, so they answer
-   from the last check and leave the next one to the debounce. *)
+   either. Completion, signature help and document highlights come every
+   keystroke, and a check of a file inside a large entry takes hundreds of
+   milliseconds, so they answer from the last check and leave the next one to
+   the debounce. *)
 let editing_answer ?(snapshot = false) t (request : Jsonrpc.Request.t) ~feature
     ~uri ~empty answer =
   match Jide_engine.Engine.document t.engine ~uri with
@@ -778,7 +779,7 @@ let answer_workspace_symbol t (request : Jsonrpc.Request.t)
 let answer_document_highlight t (request : Jsonrpc.Request.t)
     (params : Lsp.Types.DocumentHighlightParams.t) =
   let uri = uri_of_text_document params.textDocument in
-  editing_answer_at_position ~on_name:true t request
+  editing_answer_at_position ~snapshot:true ~on_name:true t request
     ~feature:"document highlight" ~uri ~position:params.position
     ~empty:(Answer (`List []))
     (fun document byte ->

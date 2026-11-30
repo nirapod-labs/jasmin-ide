@@ -107,9 +107,9 @@ let serve () =
      left: {!Jide_engine.Engine.snapshot} reads what that check built and does
      no work of its own, so neither request costs a parse, a type or a file
      read, and both answer while the file is being edited. Document highlights
-     read the same snapshot. Workspace symbols and semantic tokens have no
-     answer yet, are not advertised, and get the protocol's empty answer if a
-     client asks anyway. *)
+     read the same snapshot and map its spans onto the text being edited.
+     Workspace symbols and semantic tokens have no answer yet, are not
+     advertised, and get the protocol's empty answer if a client asks anyway. *)
   let current_text ~uri =
     Option.map Jide_engine.Document.text
       (Jide_engine.Engine.document engine ~uri)
@@ -144,8 +144,10 @@ let serve () =
       ~rename
       ~workspace_symbols:(fun ~query:_ -> None)
       ~highlights:(fun ~uri ~byte ->
-        match Jide_engine.Engine.snapshot engine ~uri with
-        | Some snapshot ->
+        match
+          (Jide_engine.Engine.parsed_snapshot engine ~uri, current_text ~uri)
+        with
+        | Some snapshot, Some text ->
             Some
               (List.map
                  (fun (h : Jide_engine.Highlight.highlight) ->
@@ -157,9 +159,9 @@ let serve () =
                        | Read -> Read
                        | Write -> Write);
                    })
-                 (Jide_engine.Highlight.at ~index:snapshot.index
+                 (Jide_engine.Highlight.in_text ~text ~index:snapshot.index
                     ~resolve:snapshot.resolve ~byte))
-        | None -> None)
+        | _ -> None)
       ~semantic_tokens:(fun ~uri:_ -> None)
       ()
   in
