@@ -492,7 +492,196 @@ let test_normalise_agrees_with_the_context () =
   check "normalise: an absolute path"
     (String.equal (Jide_engine.Index.normalise "/a//b/../c.jinc") "/a/c.jinc")
 
+(* ------------------------------------------------------------------ *)
+(* Documentation comments *)
+
+let doc_of text name =
+  let index, _diagnostics = of_text ~file:"/work/doc.jazz" text in
+  match
+    List.find_opt
+      (fun (declaration : Jide_engine.Index.declaration) ->
+        String.equal declaration.name name)
+      index.Jide_engine.Index.declarations
+  with
+  | Some declaration -> declaration.Jide_engine.Index.doc
+  | None -> Some "<no such declaration>"
+
+let test_a_block_comment_documents_the_item_below () =
+  let text =
+    "/* Adds a to b.\n\
+    \   Second line, indented. */\n\
+     fn f(reg u32 a) -> reg u32 { return a; }\n"
+  in
+  check "doc: a block comment on the line above"
+    (doc_of text "f" = Some "Adds a to b.\nSecond line, indented.");
+  let starred =
+    "/**\n\
+    \ * Selects the permutation.\n\
+    \ *\n\
+    \ * Second paragraph.\n\
+    \ */\n\
+     fn f(reg u32 a) -> reg u32 { return a; }\n"
+  in
+  check "doc: stars, the opening slash-star-star and paragraphs"
+    (doc_of starred "f" = Some "Selects the permutation.\n\nSecond paragraph.");
+  let plain =
+    "/*\n\
+    \   ONE-SHOT ARRAY SQUEEZE\n\
+    \   ======================\n\n\
+    \     indented\n\
+     */\n\
+     param int N = 1;\n"
+  in
+  check "doc: a block with no stars keeps its shape past the margin"
+    (doc_of plain "N"
+   = Some "ONE-SHOT ARRAY SQUEEZE\n======================\n\n  indented");
+  check "doc: a block on the item's own line counts"
+    (doc_of "/* the bytes */ fn f() { }\n" "f" = Some "the bytes")
+
+let test_a_run_of_line_comments_documents_the_item_below () =
+  let text =
+    "// Packs four states.\n\
+     //\n\
+     // Returns the packed state.\n\
+     fn f(reg u32 a) -> reg u32 { return a; }\n"
+  in
+  check "doc: a run of // lines, paragraphs kept"
+    (doc_of text "f" = Some "Packs four states.\n\nReturns the packed state.");
+  check "doc: a third slash is a marker too"
+    (doc_of "/// Slashes\nfn f() { }\n" "f" = Some "Slashes");
+  check "doc: only the run next to the item"
+    (doc_of "// a header line\n\n// the doc\nfn f() { }\n" "f" = Some "the doc");
+  check "doc: the nearer comment, not both"
+    (doc_of "/* block */\n// run\nfn f() { }\n" "f" = Some "run")
+
+let test_a_blank_line_breaks_the_link () =
+  check "doc: a blank line between the comment and the item"
+    (doc_of "// A section title.\n\nfn f() { }\n" "f" = None);
+  check "doc: a blank line inside a block does not"
+    (doc_of "/* one\n\n   two */\nfn f() { }\n" "f" = Some "one\n\ntwo");
+  check "doc: nothing above" (doc_of "fn f() { }\n" "f" = None);
+  check "doc: the previous item's trailing comment is not this item's"
+    (doc_of "param int N = 1; // size\nfn f() { }\n" "f" = None)
+
+let test_a_licence_header_is_not_documentation () =
+  let header = "/* SPDX-License-Identifier: Apache-2.0 */\n" in
+  check "doc: a licence header and a blank line"
+    (doc_of (header ^ "\nfn f() { }\n") "f" = None);
+  check "doc: a licence header with no blank line"
+    (doc_of (header ^ "fn f() { }\n") "f" = None);
+  check "doc: a copyright run with no blank line"
+    (doc_of "// Copyright 2026 Someone\n// All rights reserved\nfn f() { }\n"
+       "f"
+    = None);
+  check "doc: after a byte-order mark too"
+    (doc_of ("\xEF\xBB\xBF" ^ header ^ "fn f() { }\n") "f" = None);
+  check "doc: a licence header is kept off the first item only"
+    (doc_of (header ^ "\n/* the second */\nfn g() { }\n") "g"
+    = Some "the second");
+  check "doc: a comment about a copyright that does not open the file"
+    (doc_of "fn f() { }\n// Copyright note\nfn g() { }\n" "g"
+    = Some "Copyright note")
+
+let test_annotations_sit_between_the_comment_and_the_item () =
+  check "doc: an annotation does not break the link"
+    (doc_of
+       "// Documented.\n\
+        #[returnaddress=stack]\n\
+        fn f(reg u32 a) -> reg u32 { return a; }\n"
+       "f"
+    = Some "Documented.");
+  check "doc: an annotation over several lines does not either"
+    (doc_of
+       "/* Documented. */\n\
+        #[safety =\n\
+       \   { requires = 0 <= 1\n\
+       \   }\n\
+       \ ]\n\
+        inline fn f() { }\n"
+       "f"
+    = Some "Documented.")
+
+let test_other_items_are_documented_too () =
+  let text =
+    "// The modulus.\n\
+     param int Q = 3329;\n\n\
+     // A table.\n\
+     u32[2] T = { 1, 2 };\n\n\
+     // An alias.\n\
+     type word = u32[4];\n\n\
+     // A scope.\n\
+     namespace A {\n\
+    \  // Inside.\n\
+    \  fn g() { }\n\
+     }\n"
+  in
+  check "doc: a param" (doc_of text "Q" = Some "The modulus.");
+  check "doc: a global" (doc_of text "T" = Some "A table.");
+  check "doc: a type alias" (doc_of text "word" = Some "An alias.");
+  check "doc: a namespace" (doc_of text "A" = Some "A scope.");
+  check "doc: a function in a namespace" (doc_of text "g" = Some "Inside.")
+
+let test_a_trailing_comment_documents_the_name_before_it () =
+  let text =
+    "param int N = 4; // the count\n\
+     fn f(reg u32 a, // the input\n\
+    \     reg u32 b\n\
+    \  , reg u32 c /* flag */) -> reg u32 {\n\
+    \  reg u32 x; // scratch\n\
+    \  reg u32 y, z; // both\n\
+    \  reg u32 w;\n\
+    \  return x;\n\
+     }\n"
+  in
+  check "doc: a top-level param" (doc_of text "N" = Some "the count");
+  check "doc: a parameter, after the comma" (doc_of text "a" = Some "the input");
+  check "doc: a parameter with nothing after it" (doc_of text "b" = None);
+  check "doc: a one-line block after a parameter" (doc_of text "c" = Some "flag");
+  check "doc: a local" (doc_of text "x" = Some "scratch");
+  check "doc: both names of one statement"
+    (doc_of text "y" = Some "both" && doc_of text "z" = Some "both");
+  check "doc: a local with no comment" (doc_of text "w" = None);
+  check "doc: a function does not take a trailing comment"
+    (doc_of "fn f() { } // trailing\n" "f" = None);
+  check "doc: the comment above wins over the one after"
+    (doc_of "// the lead\nparam int N = 4; // the tail\n" "N" = Some "the lead")
+
+let test_a_parameter_does_not_take_the_functions_comment () =
+  check "doc: the comment above a function is not its parameter's"
+    (doc_of "// About f.\nfn f(reg u32 a) -> reg u32 { return a; }\n" "a" = None)
+
+let test_a_string_is_not_a_comment () =
+  check "doc: slashes in a string are not a comment"
+    (doc_of "require \"a//b.jinc\";\n// the doc\nfn f() { }\n" "f"
+    = Some "the doc");
+  check "doc: an unterminated block does not raise"
+    (doc_of "/* never closed\nfn f() { }\n" "f" = Some "<no such declaration>")
+
+let test_the_bare_signature () =
+  let text =
+    "fn f(reg u32 a, reg u32 b, reg ptr u8[4] c) -> reg u32, reg bool { }\n"
+  in
+  let index, _ = of_text ~file:"/work/b.jazz" text in
+  check "bare: types only, one per name"
+    (match
+       List.find_opt
+         (fun (d : Jide_engine.Index.declaration) -> d.name = "f")
+         index.Jide_engine.Index.declarations
+     with
+    | Some d -> d.bare = Some "fn f(u32, u32, u8[4]) -> u32, bool"
+    | None -> false)
+
 let () =
+  test_a_block_comment_documents_the_item_below ();
+  test_a_run_of_line_comments_documents_the_item_below ();
+  test_a_blank_line_breaks_the_link ();
+  test_a_licence_header_is_not_documentation ();
+  test_annotations_sit_between_the_comment_and_the_item ();
+  test_other_items_are_documented_too ();
+  test_a_trailing_comment_documents_the_name_before_it ();
+  test_a_parameter_does_not_take_the_functions_comment ();
+  test_a_string_is_not_a_comment ();
+  test_the_bare_signature ();
   test_the_occurrences_in_source_order ();
   test_the_declarations_carry_two_ranges ();
   test_the_require_edges ();

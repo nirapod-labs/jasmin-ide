@@ -53,6 +53,14 @@ type declaration = {
          ones on the statement that declares it. Hover shows them; they are
          read off the same walk that indexed the labels, never guessed from
          a range. *)
+  bare : string option;
+      (* A function's signature with the storage and the parameter names
+         left out, spelt as the compiler prints types: [fn f(u32, u32) ->
+         u32]. Hover compares it with the compiler's own signature to see
+         whether the compiler knows anything the written form does not. *)
+  doc : string option;
+      (* The comment that documents the declaration, markers removed. The
+         rule is [leading_documentation] and [trailing_documentation]. *)
 }
 
 type item = {
@@ -179,11 +187,329 @@ let storage_text (storage : Syntax.pstorage) =
   | `Global -> "global"
 
 (* ------------------------------------------------------------------ *)
+(* Comments, and the documentation they give a declaration *)
+
+type comment = { first : int; stop : int; line : bool }
+
+(* Every comment of a text, in source order. A [//] comment ends before its
+   newline. A block comment nests, as the lexer's does, and one that is not
+   closed runs to the end of the text. A string is skipped whole, because a
+   [//] inside one is not a comment. *)
+let scan_comments (text : string) : comment array =
+  let length = String.length text in
+  let found = ref [] in
+  let rec block index depth =
+    if index >= length then length
+    else if index + 1 < length && text.[index] = '*' && text.[index + 1] = '/'
+    then if depth <= 0 then index + 2 else block (index + 2) (depth - 1)
+    else if index + 1 < length && text.[index] = '/' && text.[index + 1] = '*'
+    then block (index + 2) (depth + 1)
+    else block (index + 1) depth
+  in
+  let rec string index =
+    if index >= length then length
+    else
+      match text.[index] with
+      | '"' -> index + 1
+      | '\\' -> string (index + 2)
+      | _ -> string (index + 1)
+  in
+  let rec walk index =
+    if index < length then
+      match text.[index] with
+      | '"' -> walk (string (index + 1))
+      | '/' when index + 1 < length && text.[index + 1] = '/' ->
+          let stop =
+            match String.index_from_opt text index '\n' with
+            | Some newline -> newline
+            | None -> length
+          in
+          found := { first = index; stop; line = true } :: !found;
+          walk stop
+      | '/' when index + 1 < length && text.[index + 1] = '*' ->
+          let stop = block (index + 2) 0 in
+          found := { first = index; stop; line = false } :: !found;
+          walk stop
+      | _ -> walk (index + 1)
+  in
+  walk 0;
+  Array.of_list (List.rev !found)
+
+let is_blank = function ' ' | '\t' | '\r' | '\n' -> true | _ -> false
+
+(* The last comment that stops at or before [limit], as an index, or -1. *)
+let last_before (comments : comment array) ~limit =
+  let low = ref 0 and high = ref (Array.length comments - 1) in
+  let found = ref (-1) in
+  while !low <= !high do
+    let middle = (!low + !high) / 2 in
+    if comments.(middle).stop <= limit then (
+      found := middle;
+      low := middle + 1)
+    else high := middle - 1
+  done;
+  !found
+
+(* The comment that opens at byte [at], if there is one. *)
+let starting_at (comments : comment array) ~at =
+  let low = ref 0 and high = ref (Array.length comments - 1) in
+  let found = ref None in
+  while !found = None && !low <= !high do
+    let middle = (!low + !high) / 2 in
+    let comment = comments.(middle) in
+    if comment.first = at then found := Some comment
+    else if comment.first < at then low := middle + 1
+    else high := middle - 1
+  done;
+  !found
+
+(* The text before the comment on its line holds nothing: the comment stands
+   alone, and is not the tail of a line of code. *)
+let alone (text : string) (comment : comment) =
+  let rec back index =
+    if index < 0 then true
+    else
+      match text.[index] with
+      | ' ' | '\t' | '\r' -> back (index - 1)
+      | '\n' -> true
+      | _ -> false
+  in
+  back (comment.first - 1)
+
+(* Only white space, and at most one newline, lies between two offsets: the
+   comment that stops at [from] is on the line just above [until], or on its
+   line. *)
+let adjacent (text : string) ~from ~until =
+  let newlines = ref 0 in
+  let clean = ref true in
+  for index = from to until - 1 do
+    match text.[index] with
+    | '\n' -> incr newlines
+    | ' ' | '\t' | '\r' -> ()
+    | _ -> clean := false
+  done;
+  !clean && !newlines <= 1
+
+(* The first byte at or after [start] that is neither white space nor inside
+   a comment. An item's range begins at its first token, or just after the
+   token before it when it has no annotation, so both are brought to the
+   same place. *)
+let skip_trivia (text : string) (comments : comment array) start =
+  let length = String.length text in
+  let rec go index =
+    if index >= length then length
+    else if is_blank text.[index] then go (index + 1)
+    else
+      match starting_at comments ~at:index with
+      | Some comment -> go comment.stop
+      | None -> index
+  in
+  go start
+
+let right_trim (line : string) =
+  let stop = ref (String.length line) in
+  while !stop > 0 && is_blank line.[!stop - 1] do
+    decr stop
+  done;
+  String.sub line 0 !stop
+
+let indentation (line : string) =
+  let count = ref 0 in
+  while
+    !count < String.length line && (line.[!count] = ' ' || line.[!count] = '\t')
+  do
+    incr count
+  done;
+  !count
+
+let drop_prefix (text : string) count =
+  if String.length text >= count then
+    String.sub text count (String.length text - count)
+  else ""
+
+(* The lines inside a block comment, without its margin: the leading star of
+   each line when every line after the first has one, the indentation the
+   lines share otherwise. *)
+let block_lines (body : string) =
+  let lines = List.map right_trim (String.split_on_char '\n' body) in
+  let first, rest =
+    match lines with
+    | first :: rest -> (String.trim first, rest)
+    | [] -> ("", [])
+  in
+  let starred =
+    List.exists (fun line -> String.trim line <> "") rest
+    && List.for_all
+         (fun line ->
+           let line = String.trim line in
+           line = "" || line.[0] = '*')
+         rest
+  in
+  if starred then
+    let unstar line =
+      let line = String.trim line in
+      if line = "" then ""
+      else
+        let after = drop_prefix line 1 in
+        if after <> "" && after.[0] = ' ' then drop_prefix after 1 else after
+    in
+    first :: List.map unstar rest
+  else
+    let margin =
+      List.fold_left
+        (fun margin line ->
+          if String.trim line = "" then margin
+          else min margin (indentation line))
+        max_int rest
+    in
+    let margin = if margin = max_int then 0 else margin in
+    first :: List.map (fun line -> drop_prefix line margin) rest
+
+(* A comment's lines with its markers removed. A [//] comment loses the two
+   slashes, a third slash and one space; a block comment loses [/*], the
+   extra star of [/**] and [*/]. *)
+let comment_lines (text : string) (comment : comment) =
+  let raw = String.sub text comment.first (comment.stop - comment.first) in
+  if comment.line then
+    let body = drop_prefix raw 2 in
+    let body =
+      if body <> "" && body.[0] = '/' then drop_prefix body 1 else body
+    in
+    let body =
+      if body <> "" && body.[0] = ' ' then drop_prefix body 1 else body
+    in
+    [ right_trim body ]
+  else
+    let length = String.length raw in
+    let closed = length >= 4 && String.sub raw (length - 2) 2 = "*/" in
+    let body = String.sub raw 2 (if closed then length - 4 else length - 2) in
+    let body =
+      if body <> "" && body.[0] = '*' then drop_prefix body 1 else body
+    in
+    block_lines body
+
+(* Documentation is read in a small pane: a comment longer than this is cut
+   at a line boundary. *)
+let documentation_limit = 4000
+
+(* Blank lines at either end go; those between stay, which is how a paragraph
+   break survives. *)
+let finish (lines : string list) =
+  let rec drop = function "" :: rest -> drop rest | lines -> lines in
+  match drop (List.rev (drop lines)) |> List.rev with
+  | [] -> None
+  | lines ->
+      let buffer = Buffer.create 256 in
+      let rec add = function
+        | [] -> ()
+        | line :: rest ->
+            if Buffer.length buffer + String.length line > documentation_limit
+            then Buffer.add_string buffer "\n..."
+            else (
+              if Buffer.length buffer > 0 then Buffer.add_char buffer '\n';
+              Buffer.add_string buffer line;
+              add rest)
+      in
+      add lines;
+      Some (Buffer.contents buffer)
+
+let mentions (text : string) (fragment : string) =
+  let text = String.lowercase_ascii text in
+  let fragment = String.lowercase_ascii fragment in
+  let text_length = String.length text in
+  let fragment_length = String.length fragment in
+  let rec from index =
+    index + fragment_length <= text_length
+    && (String.equal (String.sub text index fragment_length) fragment
+       || from (index + 1))
+  in
+  from 0
+
+(* The comment written just above an item. The rule:
+
+   - a block comment that stops on the line above the item, or a run of [//]
+     comments, each alone on its line and the last on the line above;
+   - a blank line between the comment and the item breaks the link, so a
+     licence header or a section title does not attach to what follows;
+   - a comment that opens the file and names a licence or a copyright is
+     never documentation, even with no blank line after it;
+   - annotations between the comment and the [fn] do not break the link,
+     because the item's range begins at them. *)
+let leading_documentation (text : string) (comments : comment array)
+    (item_span : Jide_lang.Span.t) =
+  let start = skip_trivia text comments item_span.Jide_lang.Span.start_byte in
+  let last = last_before comments ~limit:start in
+  if last < 0 then None
+  else
+    let comment = comments.(last) in
+    if
+      (not (alone text comment))
+      || not (adjacent text ~from:comment.stop ~until:start)
+    then None
+    else
+      let rec extend index =
+        if index = 0 || not comments.(last).line then index
+        else
+          let before = comments.(index - 1) in
+          if
+            before.line && alone text before
+            && adjacent text ~from:before.stop ~until:comments.(index).first
+          then extend (index - 1)
+          else index
+      in
+      let first = extend last in
+      let lines =
+        List.concat_map (comment_lines text)
+          (Array.to_list (Array.sub comments first (last - first + 1)))
+      in
+      let opens_file =
+        let rec blank index =
+          index >= comments.(first).first
+          || (is_blank text.[index]
+             || (index < 3 && Char.code text.[index] >= 0x80))
+             && blank (index + 1)
+        in
+        blank 0
+      in
+      let body = String.concat "\n" lines in
+      if opens_file && (mentions body "SPDX-" || mentions body "copyright") then
+        None
+      else finish lines
+
+(* A comment on the same line as the declaration, after it: only spaces, and
+   at most one [,] or [;], lie between the end of the declaration and the
+   comment, and the comment ends on that line. *)
+let trailing_documentation (text : string) (comments : comment array)
+    ~(after : int) =
+  let length = String.length text in
+  let rec spaces index =
+    if index < length && (text.[index] = ' ' || text.[index] = '\t') then
+      spaces (index + 1)
+    else index
+  in
+  let index = spaces after in
+  let index =
+    if index < length && (text.[index] = ',' || text.[index] = ';') then
+      spaces (index + 1)
+    else index
+  in
+  match starting_at comments ~at:index with
+  | None -> None
+  | Some comment ->
+      if
+        String.contains
+          (String.sub text comment.first (comment.stop - comment.first))
+          '\n'
+      then None
+      else finish (comment_lines text comment)
+
+(* ------------------------------------------------------------------ *)
 (* The walk *)
 
 type state = {
   file : string;
   text : string;
+  comments : comment array;
   occurrences : occurrence list ref;
   declarations : declaration list ref;
   requires : require list ref;
@@ -201,8 +527,23 @@ let occurrence_of_ident state ~(role : role) ~value
 let use_ident state role ident =
   add_occurrence state (occurrence_of_ident state ~role ~value:None ident)
 
-let add_declaration state ~(kind : kind) ?detail ?(annotations = [])
-    (ident : string Location.located) ~item_span =
+(* The documentation of a declaration the walk has just met. [leading] says
+   whether the comment above the item is its own: an item of the top level
+   has one, and a parameter or a local does not, because its range is its
+   function's or its statement's and the comment above that belongs to
+   someone else. A comment after the declaration on its line is the
+   fallback, and the only source for those two. *)
+let documentation state ~leading ~(after : int) ~item_span =
+  let above =
+    if leading then leading_documentation state.text state.comments item_span
+    else None
+  in
+  match above with
+  | Some _ -> above
+  | None -> trailing_documentation state.text state.comments ~after
+
+let add_declaration state ~(kind : kind) ?detail ?(annotations = []) ?bare
+    ?(doc = None) (ident : string Location.located) ~item_span =
   let name_span = span_of_ident ident in
   let name = Location.unloc ident in
   let declaration =
@@ -214,6 +555,8 @@ let add_declaration state ~(kind : kind) ?detail ?(annotations = [])
       item_span;
       detail;
       annotations;
+      bare;
+      doc;
       site = "";
     }
   in
@@ -250,6 +593,29 @@ let signature_text state (pf : Syntax.pfundef) =
     | Some returns ->
         let one (_, stotype) = stotype_text state stotype in
         " -> " ^ String.concat ", " (List.map one returns)
+  in
+  collapse
+    (Printf.sprintf "fn %s(%s)%s"
+       (Location.unloc pf.pdf_name)
+       (String.concat ", " arguments)
+       returns)
+
+(* The same signature with the types alone, one per name, as the compiler
+   prints them: no storage, no parameter names. *)
+let bare_text state (pf : Syntax.pfundef) =
+  let arguments =
+    List.concat_map
+      (fun (_, ((_, ty), names)) ->
+        List.map (fun _ -> type_text state ty) names)
+      pf.pdf_args
+  in
+  let returns =
+    match pf.pdf_rty with
+    | None -> ""
+    | Some returns ->
+        " -> "
+        ^ String.concat ", "
+            (List.map (fun (_, (_, ty)) -> type_text state ty) returns)
   in
   collapse
     (Printf.sprintf "fn %s(%s)%s"
@@ -409,21 +775,29 @@ and instruction state
       ptype state (snd stotype);
       let detail = stotype_text state stotype in
       let annotations = annotation_values annotations_ in
+      let doc =
+        documentation state ~leading:false
+          ~after:item_span.Jide_lang.Span.end_byte ~item_span
+      in
       List.iter
         (fun name ->
           ignore
-            (add_declaration state ~kind:Variable ~detail ~annotations name
+            (add_declaration state ~kind:Variable ~detail ~annotations ~doc name
                ~item_span))
         names
   | PIdeclinit (stotype, inits) ->
       ptype state (snd stotype);
       let detail = stotype_text state stotype in
       let annotations = annotation_values annotations_ in
+      let doc =
+        documentation state ~leading:false
+          ~after:item_span.Jide_lang.Span.end_byte ~item_span
+      in
       List.iter
         (fun (init : (string Location.located * Syntax.pexpr) Location.located) ->
           let name, value = Location.unloc init in
           ignore
-            (add_declaration state ~kind:Variable ~detail ~annotations name
+            (add_declaration state ~kind:Variable ~detail ~annotations ~doc name
                ~item_span);
           expression state value)
         inits
@@ -442,8 +816,13 @@ let rec item state (located : Syntax.pitem Location.located) : item =
       ptype state pp.ppa_ty;
       expression state pp.ppa_init;
       let detail = collapse ("param " ^ type_text state pp.ppa_ty) in
+      let doc =
+        documentation state ~leading:true
+          ~after:item_span.Jide_lang.Span.end_byte ~item_span
+      in
       let declaration =
-        add_declaration state ~kind:Parameter ~detail pp.ppa_name ~item_span
+        add_declaration state ~kind:Parameter ~detail ~doc pp.ppa_name
+          ~item_span
       in
       {
         item_kind = Parameter;
@@ -460,9 +839,13 @@ let rec item state (located : Syntax.pitem Location.located) : item =
       | GEarray elements -> List.iter (expression state) elements);
       let detail = collapse ("global " ^ type_text state global.pgd_type) in
       let annotations = annotation_values global.pgd_annot in
+      let doc =
+        documentation state ~leading:true
+          ~after:item_span.Jide_lang.Span.end_byte ~item_span
+      in
       let declaration =
-        add_declaration state ~kind:Global ~detail ~annotations global.pgd_name
-          ~item_span
+        add_declaration state ~kind:Global ~detail ~annotations ~doc
+          global.pgd_name ~item_span
       in
       {
         item_kind = Global;
@@ -489,8 +872,12 @@ let rec item state (located : Syntax.pitem Location.located) : item =
              (type_text state ty))
       in
       let annotations = annotation_values annotations_ in
+      let doc =
+        documentation state ~leading:true
+          ~after:item_span.Jide_lang.Span.end_byte ~item_span
+      in
       let declaration =
-        add_declaration state ~kind:Type_alias ~detail ~annotations name
+        add_declaration state ~kind:Type_alias ~detail ~annotations ~doc name
           ~item_span
       in
       {
@@ -537,7 +924,10 @@ let rec item state (located : Syntax.pitem Location.located) : item =
         item_children = children;
       }
   | PNamespace (name, inner) ->
-      let declaration = add_declaration state ~kind:Namespace name ~item_span in
+      let doc = leading_documentation state.text state.comments item_span in
+      let declaration =
+        add_declaration state ~kind:Namespace ~doc name ~item_span
+      in
       {
         item_kind = Namespace;
         item_name = Some declaration.name;
@@ -556,10 +946,14 @@ let rec item state (located : Syntax.pitem Location.located) : item =
           let annotations = annotation_values annotations_ in
           List.iter
             (fun name ->
+              let doc =
+                documentation state ~leading:false
+                  ~after:(span_of_ident name).Jide_lang.Span.end_byte ~item_span
+              in
               ignore
                 (add_declaration state ~kind:Parameter
                    ~detail:(stotype_text state stotype)
-                   ~annotations name ~item_span))
+                   ~annotations ~doc name ~item_span))
             names)
         function_.pdf_args;
       Option.iter
@@ -572,8 +966,10 @@ let rec item state (located : Syntax.pitem Location.located) : item =
       | None -> ()
       | Some returns -> List.iter (use_ident state Var) returns);
       let annotations = annotation_values function_.pdf_annot in
+      let bare = bare_text state function_ in
+      let doc = leading_documentation state.text state.comments item_span in
       let declaration =
-        add_declaration state ~kind:Function ~detail ~annotations
+        add_declaration state ~kind:Function ~detail ~annotations ~bare ~doc
           function_.pdf_name ~item_span
       in
       {
@@ -655,6 +1051,7 @@ let of_text ~(file : string) (text : string) : t * Jide_lang.Diagnostic.t list =
     {
       file;
       text;
+      comments = scan_comments text;
       occurrences = ref [];
       declarations = ref [];
       requires = ref [];

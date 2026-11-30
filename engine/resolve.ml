@@ -325,6 +325,8 @@ let declaration_at env span =
         item_span = span;
         detail = None;
         annotations = [];
+        bare = None;
+        doc = None;
         site = "";
       }
 
