@@ -68,6 +68,7 @@ fails when one is set but wrong.
 | `intrinsics` | `JASMINC` | the server's intrinsic table with the compiler's list |
 | `intrinsic-arity` | `CORPUS`, `JASMINC` | signature help for every intrinsic with the compiler's argument counts |
 | `rename` | `CORPUS`, `JASMINC` | rename and rename back, with the compiler's verdict before and after |
+| `retype` | `CORPUS` | completion and signature help while a name or an argument list is deleted and typed back one character at a time, with and without a check between keystrokes |
 | `mutation` | `CORPUS` | recovery on mutated files: no hang, the outline away from the edit, at most two errors |
 
 For example:
@@ -79,16 +80,17 @@ make parity CORPUS=~/src/jasmin/compiler/tests JASMINC=$(command -v jasminc)
 `CHECKS` names a list of checks (label, path, architecture, tab separated) to
 use instead of walking the corpus, for `parity`, `parity-tree` and
 `parity-uses`. The programs behind the targets live in `test/parity/`,
-`test/intrinsic/` and `test/mutation/`, and each prints its usage with
-`--help`. Without `--jasminc`, `parity.exe` compares with the release's own
+`test/intrinsic/`, `test/editing/` and `test/mutation/`, and each prints its
+usage with `--help`. Without `--jasminc`, `parity.exe` compares with the release's own
 `negative.expected`, which records whole compilations, so it reports the
 cases a later pass rejects as differences.
 
 Each comparison has a negative control that plants a defect and must fail.
 `make test` runs them all against small corpora the tests write. Some also run
 during the corpus run itself: `parity-uses` and `intrinsic-arity` fail unless
-their planted control is caught, and `rename_trip.exe --plant skip` is the
-rename control.
+their planted control is caught, `rename_trip.exe --plant skip` is the
+rename control, and `retype.exe` runs its planted defects in the server's
+answers before every corpus run.
 
 ## Fuzzing and benchmarks
 
@@ -135,8 +137,8 @@ root of its own and leaves `jasminc` in `<directory>/jasminc/bin`.
 `JASMIN_GRAMMAR_DIR` is a `tree-sitter-jasmin` checkout at the pinned commit.
 
 The nightly run adds the slow comparisons: `parity-tree` with `JASMIN2TEX`,
-`parity-mutants`, `completion-scope`, `rename` and `mutation`. It also runs
-`make context` on a pinned formosa-libjade commit, and `make fuzz` with
+`parity-mutants`, `completion-scope`, `rename`, `retype` and `mutation`. It
+also runs `make context` on a pinned formosa-libjade commit, and `make fuzz` with
 `FUZZ_SECONDS=1800` and a new `FUZZ_SEED` every night. Its dry run builds
 every release file for the version `0.0.0-nightly`, the same way
 `release.yml` does for a tag, and publishes nothing.

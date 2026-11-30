@@ -36,7 +36,7 @@ needs = $(if $(call missing,$(1)),$(if $(STRICT),@echo '$@ needs $(call missing,
 .PHONY: all deps vendor build fmt test version-check ci oracle \
 	editor-code editor-vscode editor-zed zed-queries workflows \
 	parity parity-tree parity-uses parity-mutants calls completion-scope \
-	intrinsics intrinsic-arity rename mutation context bench-build bench fuzz \
+	intrinsics intrinsic-arity rename retype mutation context bench-build bench fuzz \
 	release release-static release-check release-sums release-verify-sums \
 	release-double-build
 
@@ -119,6 +119,10 @@ intrinsic-arity:
 
 rename:
 	$(call needs,CORPUS JASMINC,$(HARNESSES) && $(BIN)/test/parity/rename_trip.exe --corpus "$(CORPUS)" --jasminc "$(JASMINC)" --jobs $(JOBS))
+
+# CORPUS may name several directories here, separated by spaces.
+retype:
+	$(call needs,CORPUS,$(HARNESSES) && $(BIN)/test/editing/retype.exe $(CORPUS) --jobs $(JOBS))
 
 # CORPUS may name several directories here, separated by spaces.
 mutation:
