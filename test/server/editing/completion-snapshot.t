@@ -30,5 +30,5 @@ match the text as it is now.
   2 result <the keywords and out>
   3 result [{"detail":"reg u32","kind":6,"label":"out"}]
   - textDocument/publishDiagnostics {"diagnostics":[{"code":"parse","message":"unexpected token","range":{"end":{"character":5,"line":3},"start":{"character":2,"line":3}},"severity":1,"source":"jasmin"},{"code":"parse","message":"an item could not be parsed and is not in the tree","range":{"end":{"character":8,"line":4},"start":{"character":2,"line":4}},"severity":1,"source":"jasmin"}],"uri":"file:///tmp/snap.jazz","version":<v>}
-  4 error {"code":-32803,"message":"a file the document requires has recovered syntax errors, so no rename is offered: /tmp/snap.jazz"}
+  4 error {"code":-32803,"message":"the document has recovered syntax errors, so no rename is offered"}
   5 result null

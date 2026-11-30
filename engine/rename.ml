@@ -143,6 +143,11 @@ let broken_reason path =
      offered: %s"
     path
 
+(* The document's own errors are not the fault of a file it requires, so the
+   message names the document and no path. *)
+let own_broken_reason =
+  "the document has recovered syntax errors, so no rename is offered"
+
 let reparse_reason path =
   Printf.sprintf
     "the renamed text of %s would not parse into the same names, so no rename \
@@ -653,7 +658,10 @@ let broken_files ~(resolve : Resolve.t) ~(broken : string -> bool) =
 let subject_or_refusal ~(index : Index.t) ~(resolutions : Resolve.t list)
     ~(resolve : Resolve.t) ~(byte : int) ~(broken : string -> bool) =
   match broken_files ~resolve ~broken with
-  | path :: _ -> Error (broken_reason path)
+  | path :: _ ->
+      if String.equal (Index.normalise path) (Index.normalise index.Index.file)
+      then Error own_broken_reason
+      else Error (broken_reason path)
   | [] -> locate ~index ~resolutions ~byte
 
 (* The subject, and every group the rename would edit, or the refusal that no

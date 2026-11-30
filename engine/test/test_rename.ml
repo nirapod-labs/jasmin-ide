@@ -1657,6 +1657,26 @@ let test_a_syntax_error_in_a_required_file_refuses () =
         && String.ends_with ~suffix:"/work/lib.jinc" reason
     | Ok _ -> false)
 
+(* When the file with the errors is the document itself, the message says so
+   and names no path: the document is not a file it requires. *)
+let test_a_syntax_error_in_the_document_refuses () =
+  let file = "/work/main.jazz" in
+  let result =
+    renamed
+      ~broken:(fun path -> String.equal (Jide_engine.Index.normalise path) file)
+      ~file ~text:requiring ~within:"x = a;" ~name:"x" ~new_name:"y"
+      ~files:[ ("lib.jinc", library) ]
+      ()
+  in
+  check
+    ("own syntax error: the refusal names the document, saying "
+   ^ refusal result)
+    (match result with
+    | Error reason ->
+        String.equal reason
+          "the document has recovered syntax errors, so no rename is offered"
+    | Ok _ -> false)
+
 (* A file checked in the context of an entry reads names the entry declared
    before its [require]: [N] has no declaration in the file's own walk. The
    entry's walk gives it one, so a rename at the file's use of [N] renames the
@@ -2071,6 +2091,7 @@ let () =
   test_a_rename_that_would_declare_an_unbound_name_is_refused ();
   test_a_reserved_function_name_is_refused ();
   test_a_syntax_error_in_a_required_file_refuses ();
+  test_a_syntax_error_in_the_document_refuses ();
   test_a_name_from_the_context_entry_is_renamed_from_the_required_file ();
   test_a_rename_follows_from_require_and_a_file_required_twice ();
   test_the_renamed_program_keeps_its_verdict ();
