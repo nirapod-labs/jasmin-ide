@@ -35,8 +35,8 @@ make ci       # everything below, in order
 `make test` reruns every test, including the cram tests dune would otherwise
 replay from `_build` (it gives them a new `JIDE_TEST_RUN`). The context tests
 under `test/context/` run only when `JASMIN_CONTEXT_CORPUS` names a checkout
-of [libjade](https://github.com/formosa-crypto/libjade); `make context
-CORPUS=<checkout>` runs just those.
+of [formosa-libjade](https://github.com/formosa-crypto/formosa-libjade).
+`make context CORPUS=<checkout>` runs just those.
 
 `make ci` runs `version-check`, `build`, `bench-build`, `fmt`, `test`,
 `oracle`, `editor-code`, `editor-vscode`, `editor-zed`, `zed-queries` and
@@ -136,7 +136,7 @@ root of its own and leaves `jasminc` in `<directory>/jasminc/bin`.
 
 The nightly run adds the slow comparisons: `parity-tree` with `JASMIN2TEX`,
 `parity-mutants`, `completion-scope`, `rename` and `mutation`. It also runs
-`make context` on a pinned libjade commit, and `make fuzz` with
+`make context` on a pinned formosa-libjade commit, and `make fuzz` with
 `FUZZ_SECONDS=1800` and a new `FUZZ_SEED` every night. Its dry run builds
 every release file for the version `0.0.0-nightly`, the same way
 `release.yml` does for a tag, and publishes nothing.

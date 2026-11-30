@@ -26,7 +26,10 @@ type kind =
 
 type role =
   | Call  (** the function position of a call *)
-  | Var  (** a variable read or write *)
+  | Var  (** a variable read *)
+  | Assigned
+      (** a variable written: an assignment target, the array of an element
+          written, a flag receiver, an [ArrayInit] or a [for] counter *)
   | Type  (** an alias used as a type *)
   | Prim  (** the name after [\#] in a primitive call *)
   | Annot  (** an annotation label *)

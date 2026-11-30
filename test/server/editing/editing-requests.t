@@ -1,22 +1,16 @@
-The seven editing requests are routed to the engine's editing features. Two
-of them answer from the snapshot the last check left — completion with the
-keywords, the types and the names in scope, signature help with the callee
-and the argument the offset is in — and neither costs a check of its own.
-The other five are still answered with the empty answer their request has in
-the protocol: `null` for prepare rename and semantic tokens, an empty list
-for workspace symbols and document highlights. No request is an error, and
-none is MethodNotFound, which is what the same session recorded before the
-routing landed.
+The server routes the seven editing requests to the engine and answers each
+from the snapshot of the last check, so none of them costs a check of its
+own. Completion lists the keywords, the types and the names in scope.
+Signature help is null here because the offset is in no call. Prepare rename
+gives the range of the name, rename edits every occurrence of it, and the
+document highlights mark the declaration as text, the assignment as a write
+and the return as a read.
 
-Rename is the one request with no empty answer in the protocol. An empty
-edit would tell the client that the rename succeeded and changed nothing, so
-a rename the engine will not make is refused with RequestFailed (-32803) and
-the engine's own reason instead. The engine has no rename yet, so the reason
-here is that it has none.
+The server advertises neither workspace symbols nor semantic tokens. It
+still answers both with the empty answer the protocol gives them, an empty
+list and null, so a client that asks anyway gets no error.
 
-The document is opened once and every request asks about it, so each answer
-is about a document the server holds: the empty answer, not the
-never-opened one.
+The test opens the document once and every request asks about it.
 
   $ cat > session.txt <<'EOF'
   > {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}
@@ -53,6 +47,6 @@ controller's unit tests, so only the requests' replies are printed here.
   4 result {"end":{"character":3,"line":2},"start":{"character":2,"line":2}}
   5 result {"changes":{"file:///tmp/editing.jazz":[{"newText":"y","range":{"end":{"character":11,"line":1},"start":{"character":10,"line":1}}},{"newText":"y","range":{"end":{"character":3,"line":2},"start":{"character":2,"line":2}}},{"newText":"y","range":{"end":{"character":10,"line":3},"start":{"character":9,"line":3}}}]}}
   6 result []
-  7 result [{"kind":1,"range":{"end":{"character":11,"line":1},"start":{"character":10,"line":1}}},{"kind":1,"range":{"end":{"character":3,"line":2},"start":{"character":2,"line":2}}},{"kind":1,"range":{"end":{"character":10,"line":3},"start":{"character":9,"line":3}}}]
+  7 result [{"kind":1,"range":{"end":{"character":11,"line":1},"start":{"character":10,"line":1}}},{"kind":3,"range":{"end":{"character":3,"line":2},"start":{"character":2,"line":2}}},{"kind":2,"range":{"end":{"character":10,"line":3},"start":{"character":9,"line":3}}}]
   8 result null
   9 result null

@@ -47,7 +47,8 @@ let kind_text (kind : Jide_engine.Index.kind) =
 let role_text (role : Jide_engine.Index.role) =
   match role with
   | Call -> "a call"
-  | Var -> "a variable"
+  | Var -> "a variable read"
+  | Assigned -> "a variable written"
   | Type -> "a type"
   | Prim -> "a primitive"
   | Annot -> "an annotation"
@@ -84,9 +85,9 @@ let test_the_occurrences_in_source_order () =
         "declares a function";
         "declares a parameter";
         "declares a variable";
-        "a variable";
-        "a variable";
-        "a variable";
+        "a variable written";
+        "a variable read";
+        "a variable read";
       ]);
   check "occurrences: every range covers the name it names"
     (List.for_all
@@ -279,7 +280,7 @@ let test_find_occurrence_and_find_declaration () =
     (match Jide_engine.Index.find_occurrence index ~byte:assignment with
     | Some occurrence ->
         String.equal occurrence.name "b"
-        && occurrence.role = Jide_engine.Index.Var
+        && occurrence.role = Jide_engine.Index.Assigned
     | None -> false);
   check "find: the end of a range is excluded"
     (Jide_engine.Index.find_occurrence index ~byte:(assignment + 1) = None);

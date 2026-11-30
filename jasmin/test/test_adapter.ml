@@ -831,6 +831,65 @@ let test_context_chain_of_three_files () =
   check "three files: the context stops at the document"
     (in_context.Jide_jasmin.Adapter.required = [])
 
+(* A document its entry requires inside [namespace A { ... }] is typed with
+   [A] open, as the compiler types it: the parameter [A] declares before the
+   require is in scope. The entry stops at the require, so the error after
+   it is nobody's diagnostic. Through a file another entry requires at top
+   level the same holds, and a broken item of the document does not hide the
+   item after it. *)
+let test_context_inside_a_namespace () =
+  let entry =
+    "namespace A {\n\
+    \  param int N = 4;\n\
+    \  require \"inner.jinc\"\n\
+    \  fn after() -> reg u64 { reg u64 r; r = never_declared(); return r; }\n\
+     }\n"
+  in
+  let outer = "require \"middle.jinc\"\n" in
+  let inner = "inline fn get() -> reg u64 { reg u64 r; r = N; return r; }\n" in
+  let middle =
+    "namespace B {\n\
+    \  namespace C {\n\
+    \    param int M = 8;\n\
+    \    require \"deep.jinc\"\n\
+    \  }\n\
+     }\n"
+  in
+  let deep =
+    "inline fn bad() -> reg u64 { reg u64 r; r = nope; return r; }\n\
+     inline fn good() -> reg u64 { reg u64 r; r = M; return r; }\n\
+     inline fn uses() -> reg u64 { reg u64 r; r = good(); return r; }\n"
+  in
+  let resolve path =
+    match Filename.basename path with
+    | "entry.jazz" -> Some entry
+    | "outer.jazz" -> Some outer
+    | "inner.jinc" -> Some inner
+    | "middle.jinc" -> Some middle
+    | "deep.jinc" -> Some deep
+    | _ -> None
+  in
+  let check_document ~file ~text ~context =
+    Jide_jasmin.Adapter.check ~resolve ~context x86_64 linux ~file ~text
+      ~idirs:[]
+  in
+  check "namespace: alone the document does not know the parameter"
+    (mentions (check_document ~file:"inner.jinc" ~text:inner ~context:[]) "N");
+  let in_context =
+    check_document ~file:"inner.jinc" ~text:inner ~context:[ "entry.jazz" ]
+  in
+  check "namespace: in its entry's context the document is clean"
+    (in_context.Jide_jasmin.Adapter.diagnostics = []
+    && in_context.Jide_jasmin.Adapter.required = []);
+  let deep_check =
+    check_document ~file:"deep.jinc" ~text:deep
+      ~context:[ "outer.jazz"; "middle.jinc" ]
+  in
+  check "namespace: two levels deep, only the broken item is reported"
+    (List.length deep_check.Jide_jasmin.Adapter.diagnostics = 1
+    && mentions deep_check "nope"
+    && deep_check.Jide_jasmin.Adapter.required = [])
+
 (* A file reached through two chains: the entry requires the parameter file
    itself and also the file that requires it, so the parameter file is the
    second require's require. It is entered once — the [loaded] guard — and
@@ -1539,6 +1598,7 @@ let () =
   test_required_file_cycle ();
   test_dot_prefixed_cycle ();
   test_context_chain_of_three_files ();
+  test_context_inside_a_namespace ();
   test_diamond_of_three_files ();
   test_require_inside_namespace ();
   test_require_inside_namespace_missing ();

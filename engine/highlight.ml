@@ -48,11 +48,11 @@ let subject_at ~(index : Index.t) ~(resolve : Resolve.t) ~(byte : int) =
             ->
               None))
 
-(* The index records no read/write distinction for a variable occurrence:
-   [lvalues] and [use_ident] both write [Var], and the occurrence carries
-   nothing else. Every occurrence is therefore [Text], and the interface says
-   so. *)
-let kind_of (_occurrence : Index.occurrence) = Text
+let kind_of (occurrence : Index.occurrence) =
+  match occurrence.Index.role with
+  | Index.Var -> Read
+  | Index.Assigned -> Write
+  | _ -> Text
 
 let matches ~(index : Index.t) ~(resolve : Resolve.t) (subject : subject)
     (occurrence : Index.occurrence) =

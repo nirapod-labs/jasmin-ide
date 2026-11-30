@@ -103,24 +103,15 @@ let test_only_the_same_identity () =
      in
      List.sort compare starts = starts)
 
-(* The index records no read/write distinction for a variable occurrence, so
-   every highlight is [Text] and the interface says so. This test pins that
-   answer: if [Index] ever records the role, this test fails and the module
-   has to change with it. *)
-let test_reads_and_writes_are_text_today () =
+(* The declaration is Text, each assignment target a Write and each use a
+   Read. [count = count + a] holds both, in that order. *)
+let test_reads_and_writes () =
   let file = "/work/variables.jazz" in
   let highlights =
     highlights ~file ~text:variables ~within:"count = a;" ~name:"count"
   in
-  check "kinds: every highlight is Text, because the index records no role"
-    (List.for_all
-       (fun (kind : Jide_engine.Highlight.kind) ->
-         kind = Jide_engine.Highlight.Text)
-       (kinds highlights));
-  (* A write and a read are both in the set, which is what the client lights
-     up either way. *)
-  check "kinds: the declaration, the write and the reads are all present"
-    (List.length highlights = 5)
+  check "kinds: declaration, two writes, two reads, in source order"
+    (kinds highlights = Jide_engine.Highlight.[ Text; Write; Write; Read; Read ])
 
 (* Two same-named declarations in different blocks are two symbols: only the
    one the byte is on is lit. *)
@@ -230,7 +221,7 @@ let test_nothing_to_highlight () =
 
 let () =
   test_only_the_same_identity ();
-  test_reads_and_writes_are_text_today ();
+  test_reads_and_writes ();
   test_a_shadowing_declaration_is_a_different_symbol ();
   test_a_function_highlights_its_declaration_and_call ();
   test_a_qualified_name_highlights_its_last_segment ();
