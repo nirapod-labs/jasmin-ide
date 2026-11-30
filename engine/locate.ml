@@ -103,11 +103,34 @@ let location (file : string) (span : Jide_lang.Span.t) : Types.location =
    range there: the file the declaration belongs to is the one a reader has
    to open, whether the name came through a namespace, a [require] or the
    entry itself. *)
+let required_file t ~file ~byte =
+  match Resolve.file t.resolve file with
+  | None -> None
+  | Some index ->
+      List.find_map
+        (fun (require : Index.require) ->
+          let span = require.Index.written_span in
+          if
+            span.Jide_lang.Span.start_byte <= byte
+            && byte < span.Jide_lang.Span.end_byte
+          then
+            match Resolve.require_target t.resolve ~file require with
+            | Some path when Resolve.file t.resolve path <> None -> Some path
+            | _ -> None
+          else None)
+        index.Index.requires
+
+(* A cursor inside the string of a [require] leads to the start of the file it
+   names, when the resolution read that file. *)
 let definition_at t ~file ~byte =
   match declaration_at t ~file ~byte with
-  | None -> None
   | Some declaration ->
       Some (location declaration.Index.file declaration.Index.name_span)
+  | None ->
+      Option.map
+        (fun path ->
+          location path (Jide_lang.Span.make ~start_byte:0 ~end_byte:0))
+        (required_file t ~file ~byte)
 
 (* ------------------------------------------------------------------ *)
 (* References *)
