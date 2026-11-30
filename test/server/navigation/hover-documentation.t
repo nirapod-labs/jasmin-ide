@@ -28,7 +28,7 @@ run, so the record prints it as `$ROOT`.
   status 0
 
   $ sed -e "s|$PWD|\$ROOT|g" -e 's/"version":"[^"]*"/"version":"<version>"/' replies.txt
-  1 result {"capabilities":{"completionProvider":{"resolveProvider":false,"triggerCharacters":["#",":","\"","/"]},"definitionProvider":true,"documentHighlightProvider":true,"documentSymbolProvider":true,"hoverProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"signatureHelpProvider":{"triggerCharacters":["(",","]},"textDocumentSync":1},"serverInfo":{"name":"jasmin-lsp","version":"<version>"}}
+  1 result {"capabilities":{"completionProvider":{"resolveProvider":false,"triggerCharacters":["#",":","\""]},"definitionProvider":true,"documentHighlightProvider":true,"documentSymbolProvider":true,"hoverProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"signatureHelpProvider":{"triggerCharacters":["(",","]},"textDocumentSync":1},"serverInfo":{"name":"jasmin-lsp","version":"<version>"}}
   - textDocument/publishDiagnostics {"diagnostics":[],"uri":"file://$ROOT/fixtures/entry.jazz","version":1}
   2 result {"contents":{"kind":"markdown","value":"```jasmin\nfn twice(reg u32 x) -> reg u32\n```\n\nDoubles the word.\nReads one register and writes none."},"range":{"end":{"character":11,"line":4},"start":{"character":6,"line":4}}}
   3 result {"contents":{"kind":"markdown","value":"```jasmin\nreg u32 r\n```"},"range":{"end":{"character":10,"line":5},"start":{"character":9,"line":5}}}

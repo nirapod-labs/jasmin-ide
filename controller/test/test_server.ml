@@ -132,7 +132,7 @@ let expected_capabilities () =
         `Assoc
           [
             ( "triggerCharacters",
-              `List [ `String "#"; `String ":"; `String "\""; `String "/" ] );
+              `List [ `String "#"; `String ":"; `String "\"" ] );
             ("resolveProvider", `Bool false);
           ] );
       ( "signatureHelpProvider",

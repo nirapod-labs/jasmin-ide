@@ -1302,9 +1302,17 @@ let test_nothing_unasked () =
   let division =
     at {|export fn f(reg u64 a) -> reg u64 { reg u64 x; x = a/@1; return x; }|}
   in
-  check "slash: a division asks for nothing" (division.items = []);
+  let is_path (item : Jide_engine.Complete.item) =
+    item.kind = Jide_engine.Complete.File
+    || item.kind = Jide_engine.Complete.Folder
+  in
+  check "slash: after a division the names in scope"
+    (List.exists
+       (fun (item : Jide_engine.Complete.item) -> item.label = "a")
+       division.items
+    && not (List.exists is_path division.items));
   check "slash: a slash outside a require is not a path"
-    ((at {|param int n = 4/@2;|}).items = []);
+    (not (List.exists is_path (at {|param int n = 4/@2;|}).items));
   check "slash: a require string in a comment is still a comment"
     ((at {|// require "@|}).items = []);
   check "slash: another string is not a path"

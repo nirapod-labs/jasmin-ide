@@ -925,8 +925,6 @@ let completion ?trigger ?text ?(read_directory = fun _ -> None)
         retrigger = false;
       }
     in
-    (* Away from a require, a slash that is a division asks for nothing: a client
-       sends a request after every slash, for the sake of a require string. *)
     let candidates =
       match site with
       | Written { from; dir; _ } ->
@@ -937,10 +935,7 @@ let completion ?trigger ?text ?(read_directory = fun _ -> None)
             ~prefix ~quoted:false
       | Include_names -> include_items ~resolve ~prefix
       | No_site -> (
-          if
-            position = Inert
-            || (prefix = "" && byte > 0 && text.[byte - 1] = '/')
-          then []
+          if position = Inert then []
           else
             match context_at text ~start trigger with
             | Annotation_keys ->

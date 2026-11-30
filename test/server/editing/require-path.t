@@ -92,7 +92,8 @@ After `require ` with no quote yet the files come with their quotes.
   $ grep '^7 result' replies.txt
   7 result [{"command":{"command":"editor.action.triggerSuggest","title":"Suggest"},"filterText":"lib/","kind":19,"label":"lib/","sortText":"00lib/","textEdit":{"newText":"\"lib/","range":{"end":{"character":8,"line":0},"start":{"character":8,"line":0}}}},{"filterText":"a.jinc","kind":17,"label":"a.jinc","sortText":"01a.jinc","textEdit":{"newText":"\"a.jinc\"","range":{"end":{"character":8,"line":0},"start":{"character":8,"line":0}}}}]
 
-A slash that is a division asks for nothing.
+A slash that is a division is no path: asked after it, completion offers
+what fits an expression, here the two boolean words.
 
   $ grep '^8 result' replies.txt
-  8 result []
+  8 result [{"filterText":"false","kind":14,"label":"false","sortText":"03false","textEdit":{"newText":"false","range":{"end":{"character":8,"line":3},"start":{"character":8,"line":3}}}},{"filterText":"true","kind":14,"label":"true","sortText":"03true","textEdit":{"newText":"true","range":{"end":{"character":8,"line":3},"start":{"character":8,"line":3}}}}]
