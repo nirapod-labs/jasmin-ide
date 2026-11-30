@@ -21,6 +21,9 @@ library, so its errors are the compiler's, at the compiler's places.
 Document highlights light every use of the name under the cursor in the same
 file. Workspace symbols and semantic tokens are not offered yet.
 
+A cursor just after a name counts as on it, so go to definition, hover,
+references, highlights and rename work right after you type the name.
+
 ## Installing
 
 No release has been published, so for now you build the server yourself and
