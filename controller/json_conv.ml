@@ -89,7 +89,9 @@ let completion_kind_json (kind : Jide_engine.Types.completion_kind) =
     | Module_ -> 9
     | Type_parameter -> 25
     | Snippet -> 15
-    | Text -> 1)
+    | Text -> 1
+    | File -> 17
+    | Folder -> 19)
 
 let completion_edit_json (edit : Jide_engine.Types.completion_edit) =
   `Assoc
@@ -118,7 +120,15 @@ let completion_item_json (item : Jide_engine.Types.completion_item) =
     @ optional "insertText" (fun text -> `String text) item.insert_text
     @ optional "sortText" (fun text -> `String text) item.sort_text
     @ optional "filterText" (fun text -> `String text) item.filter_text
-    @ optional "textEdit" completion_edit_json item.text_edit)
+    @ optional "textEdit" completion_edit_json item.text_edit
+    @ optional "command"
+        (fun (command : Jide_engine.Types.command) ->
+          `Assoc
+            [
+              ("title", `String command.title);
+              ("command", `String command.command);
+            ])
+        item.command)
 
 let completion_json (items : Jide_engine.Types.completion_item list) =
   `List (List.map completion_item_json items)

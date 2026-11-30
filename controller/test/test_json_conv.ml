@@ -159,7 +159,7 @@ let test_delay_of_initialize () =
 let markdown value = { Jide_engine.Types.value }
 
 let item ?detail ?documentation ?insert_text ?sort_text ?filter_text ?text_edit
-    ~label ~kind () =
+    ?command ~label ~kind () =
   {
     Jide_engine.Types.label;
     kind;
@@ -169,6 +169,7 @@ let item ?detail ?documentation ?insert_text ?sort_text ?filter_text ?text_edit
     sort_text;
     filter_text;
     text_edit;
+    command;
   }
 
 let parameter ?documentation label = { Jide_engine.Types.label; documentation }
@@ -208,6 +209,18 @@ let test_completion () =
            ();
        ])
     {|[{"label":"SHA_ROUNDS","kind":6,"sortText":"000SHA_ROUNDS","filterText":"SHA_ROUNDS","textEdit":{"range":{"start":{"line":3,"character":6},"end":{"line":3,"character":9}},"newText":"SHA_ROUNDS"}}]|};
+  check_json "completion: the command that reopens the menu"
+    (Jide_controller.Json_conv.completion_json
+       [
+         item ~label:"lib/" ~kind:Jide_engine.Types.Folder
+           ~command:
+             {
+               Jide_engine.Types.title = "Suggest";
+               command = "editor.action.triggerSuggest";
+             }
+           ();
+       ])
+    {|[{"label":"lib/","kind":19,"command":{"title":"Suggest","command":"editor.action.triggerSuggest"}}]|};
   check_json "completion: no item is an empty list, not null"
     (Jide_controller.Json_conv.completion_json [])
     {|[]|};
@@ -222,6 +235,8 @@ let test_completion () =
       (Type_parameter, 25);
       (Snippet, 15);
       (Text, 1);
+      (File, 17);
+      (Folder, 19);
     ]
   in
   List.iter

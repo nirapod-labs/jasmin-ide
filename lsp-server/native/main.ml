@@ -56,6 +56,9 @@ let completion_kind_of (kind : Jide_engine.Complete.kind) :
   | Jide_engine.Complete.Type_alias -> Jide_engine.Types.Type_parameter
   | Jide_engine.Complete.Annotation_key -> Jide_engine.Types.Text
   | Jide_engine.Complete.Intrinsic -> Jide_engine.Types.Function
+  | Jide_engine.Complete.Include_name -> Jide_engine.Types.Module_
+  | Jide_engine.Complete.File -> Jide_engine.Types.File
+  | Jide_engine.Complete.Folder -> Jide_engine.Types.Folder
 
 (** One candidate, in the shape the protocol layer encodes. [detail] carries
     the declaration's own source text, which is what the engine cut from the
@@ -64,7 +67,9 @@ let completion_kind_of (kind : Jide_engine.Complete.kind) :
     match, a local before a file's own name before a required one before a
     keyword. The edit replaces the whole typed word with the label in its real
     case, so a word typed in another case, or after a qualifier, never ends up
-    beside the label. *)
+    beside the label. A path item replaces the last component with its own
+    text, and a directory asks the client to open the menu again so that the
+    user can go on into it. *)
 let completion_item_of ~(edit : Jide_lang.Position.t * Jide_lang.Position.t)
     (item : Jide_engine.Complete.item) : Jide_engine.Types.completion_item =
   let label = item.Jide_engine.Complete.label in
@@ -80,7 +85,21 @@ let completion_item_of ~(edit : Jide_lang.Position.t * Jide_lang.Position.t)
         (Printf.sprintf "%d%d%s" item.Jide_engine.Complete.band
            item.Jide_engine.Complete.group label);
     filter_text = Some label;
-    text_edit = Some { Jide_engine.Types.start; stop; new_text = label };
+    text_edit =
+      Some
+        {
+          Jide_engine.Types.start;
+          stop;
+          new_text = Option.value item.Jide_engine.Complete.text ~default:label;
+        };
+    command =
+      (if item.Jide_engine.Complete.retrigger then
+         Some
+           {
+             Jide_engine.Types.title = "Suggest";
+             command = "editor.action.triggerSuggest";
+           }
+       else None);
   }
 
 (** The protocol's answer for one completion: the candidates and nothing
@@ -146,7 +165,9 @@ let serve () =
              (Jide_engine.Complete.completion
                 ~text:(Jide_engine.Document.text document)
                 ~arch:snapshot.arch ~index:snapshot.index
-                ~resolve:snapshot.resolve ~byte ()))
+                ~resolve:snapshot.resolve
+                ~read_directory:Jide_engine.Complete.read_directory_from_disk
+                ~byte ()))
     | _ -> None
   in
   let signature_help ~uri ~byte =

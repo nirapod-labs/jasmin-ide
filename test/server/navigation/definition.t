@@ -28,7 +28,7 @@ same text.
   status 0
 
   $ sed 's/"version":"[^"]*"/"version":"<version>"/' replies.txt
-  1 result {"capabilities":{"completionProvider":{"resolveProvider":false,"triggerCharacters":["#",":"]},"definitionProvider":true,"documentHighlightProvider":true,"documentSymbolProvider":true,"hoverProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"signatureHelpProvider":{"triggerCharacters":["(",","]},"textDocumentSync":1},"serverInfo":{"name":"jasmin-lsp","version":"<version>"}}
+  1 result {"capabilities":{"completionProvider":{"resolveProvider":false,"triggerCharacters":["#",":","\"","/"]},"definitionProvider":true,"documentHighlightProvider":true,"documentSymbolProvider":true,"hoverProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"signatureHelpProvider":{"triggerCharacters":["(",","]},"textDocumentSync":1},"serverInfo":{"name":"jasmin-lsp","version":"<version>"}}
   - textDocument/publishDiagnostics {"diagnostics":[],"uri":"file:///tmp/navigation.jazz","version":1}
   2 result [{"range":{"end":{"character":11,"line":1},"start":{"character":10,"line":1}},"uri":"file:///tmp/navigation.jazz"}]
   3 result null
@@ -46,8 +46,8 @@ answer crosses the file boundary. Requests 3 and 4 ask the one declaration of
 as the call `f(x)` in `twice`: both answer the range of `f`'s own name inside
 the namespace, which is what the qualified spelling and the unqualified one
 both name. Request 5 asks the file name inside the `require` itself, which
-names a file and not a declaration, so it is `null` as a position in
-whitespace is. Request 6 asks the namespace's own declaration.
+names a file and not a declaration, so it leads to the start of that file. Request 6
+asks the namespace's own declaration.
 
 The directory the test runs in is dune's sandbox, whose name changes on every
 run, so the record prints it as `$ROOT`; every other byte is the server's own.
@@ -75,11 +75,11 @@ run, so the record prints it as `$ROOT`; every other byte is the server's own.
   status 0
 
   $ sed -e "s|$PWD|\$ROOT|g" -e 's/"version":"[^"]*"/"version":"<version>"/' replies.txt
-  1 result {"capabilities":{"completionProvider":{"resolveProvider":false,"triggerCharacters":["#",":"]},"definitionProvider":true,"documentHighlightProvider":true,"documentSymbolProvider":true,"hoverProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"signatureHelpProvider":{"triggerCharacters":["(",","]},"textDocumentSync":1},"serverInfo":{"name":"jasmin-lsp","version":"<version>"}}
+  1 result {"capabilities":{"completionProvider":{"resolveProvider":false,"triggerCharacters":["#",":","\"","/"]},"definitionProvider":true,"documentHighlightProvider":true,"documentSymbolProvider":true,"hoverProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"signatureHelpProvider":{"triggerCharacters":["(",","]},"textDocumentSync":1},"serverInfo":{"name":"jasmin-lsp","version":"<version>"}}
   - textDocument/publishDiagnostics {"diagnostics":[],"uri":"file://$ROOT/fixtures/entry.jazz","version":1}
   2 result [{"range":{"end":{"character":8,"line":0},"start":{"character":3,"line":0}},"uri":"file://$ROOT/fixtures/lib.jinc"}]
   3 result [{"range":{"end":{"character":6,"line":3},"start":{"character":5,"line":3}},"uri":"file://$ROOT/fixtures/entry.jazz"}]
   4 result [{"range":{"end":{"character":6,"line":3},"start":{"character":5,"line":3}},"uri":"file://$ROOT/fixtures/entry.jazz"}]
-  5 result null
+  5 result [{"range":{"end":{"character":0,"line":0},"start":{"character":0,"line":0}},"uri":"file://$ROOT/fixtures/lib.jinc"}]
   6 result [{"range":{"end":{"character":11,"line":2},"start":{"character":10,"line":2}},"uri":"file://$ROOT/fixtures/entry.jazz"}]
   7 result null

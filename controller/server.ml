@@ -157,7 +157,8 @@ let server_info () =
    markdown, and neither has a registered kind or a trigger character to
    declare. The seven editing requests are advertised with the shape each one
    needs: completion triggers on [#] and [:] because a primitive and a
-   qualified name are written that way, signature help on [(] and [,] because
+   qualified name are written that way, and on a quote and a slash because
+   the path of a [require] is, signature help on [(] and [,] because
    those open and separate a call's arguments, and rename has a prepare step. Workspace
    symbols and semantic tokens are not advertised: the engine has no answer
    for them yet, and a client that saw the capability would offer the user a
@@ -183,7 +184,8 @@ let capabilities ~features () =
        ( "completionProvider",
          `Assoc
            [
-             ("triggerCharacters", `List [ `String "#"; `String ":" ]);
+             ( "triggerCharacters",
+               `List [ `String "#"; `String ":"; `String "\""; `String "/" ] );
              ("resolveProvider", `Bool false);
            ] );
        ( "signatureHelpProvider",
