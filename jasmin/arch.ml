@@ -45,6 +45,7 @@ let module_of : t -> call_conv -> (module Arch_full.Arch) =
 
 let check :
     ?resolve:(string -> string option) ->
+    ?raw_locations:bool ->
     context:string list ->
     t ->
     call_conv ->
@@ -52,7 +53,9 @@ let check :
     text:string ->
     idirs:(string * string) list ->
     Check.result =
- fun ?(resolve = Check.read_file) ~context arch call_conv ~file ~text ~idirs ->
+ fun ?(resolve = Check.read_file) ?(raw_locations = false) ~context arch
+     call_conv ~file ~text ~idirs ->
   let module A = (val module_of arch call_conv) in
   let module K = Check.Make (A) in
-  K.check ~resolve ~context ~file ~text ~idirs
+  let result = K.check ~resolve ~context ~file ~text ~idirs in
+  if raw_locations then result else Check.plain_locations ~file result

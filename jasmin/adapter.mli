@@ -94,6 +94,7 @@ val with_jasmin_path : (string * string) list -> (string * string) list
 
 val check :
   ?resolve:(string -> string option) ->
+  ?raw_locations:bool ->
   ?context:string list ->
   arch ->
   call_conv ->
@@ -111,6 +112,14 @@ val check :
     is rejected here too. [resolve] answers with the bytes of a file a
     [require] item names, or [None] when it has none; the engine passes its
     open buffers first and falls back to disk, which is what the default does.
+
+    A message the compiler wrote with a location in it, such as a second
+    declaration of a function, is rewritten to read in an editor: a place in
+    the file the message is shown under loses its path, and a place in
+    another file is written from that file's directory. [raw_locations]
+    keeps the compiler's own text, which is what a caller that compares the
+    text with the compiler's, such as the command-line checker, wants. See
+    {!Locate.plain_locations} for the exact rewrite.
 
     [context] is the chain of files the compiler would enter before [file] when
     it is not an entry, outermost first; the file is checked in the

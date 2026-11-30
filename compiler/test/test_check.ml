@@ -394,6 +394,28 @@ let test_check_syntax_error () =
   | [] -> check "syntax error: some output" false);
   remove_file path
 
+(* The checker prints the compiler's own text: the parity checks compare each
+   first message with the reference compiler's, and the compiler writes the
+   whole path and the columns of a place into a message. The language server
+   rewrites them for the editor; the checker must not. *)
+let test_check_keeps_the_compilers_places () =
+  let twice =
+    "fn f(reg u32 a) -> reg u32 {\n\
+    \  return a;\n\
+     }\n\n\
+     fn f(reg u32 a) -> reg u32 {\n\
+    \  return a;\n\
+     }\n"
+  in
+  let path = write_temp_file ~suffix:".jazz" twice in
+  let _code, out, _err = run [ path ] in
+  check "places: the message names the file and the columns"
+    (List.exists
+       (fun line ->
+         contains line ("is already declared at \"" ^ path ^ "\", line 1 ("))
+       out);
+  remove_file path
+
 let test_check_warning () =
   let warned =
     "fn f(reg u32 a) -> reg u32 {\n  reg u32 unused;\n  return a;\n}\n"
@@ -456,6 +478,7 @@ let test_two_files () =
 
 let () =
   test_defaults ();
+  test_check_keeps_the_compilers_places ();
   test_options ();
   test_includes ();
   test_include_path ();

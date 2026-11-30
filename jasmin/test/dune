@@ -27,3 +27,8 @@
  (name test_intrinsics)
  (modules test_intrinsics)
  (libraries jide_jasmin jasmin.jasmin zarith))
+
+(test
+ (name test_locate)
+ (modules test_locate)
+ (libraries jide_jasmin))

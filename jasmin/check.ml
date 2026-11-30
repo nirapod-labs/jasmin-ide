@@ -27,6 +27,44 @@ type result = {
 let empty =
   { diagnostics = []; warnings = []; facts = Facts.empty; required = [] }
 
+(** [plain_locations ~file result] is [result] with the locations inside the
+    compiler's messages made readable where each message is shown: a message
+    of [file] reads from [file], and a message of a required file reads from
+    that file, because it is printed under it. See {!Locate.plain_locations}.
+    A warning that printed no file belongs to [file]. *)
+let plain_locations ~(file : string) (result : result) : result =
+  let diagnostic ~file (diagnostic : Jide_lang.Diagnostic.t) =
+    {
+      diagnostic with
+      Jide_lang.Diagnostic.message =
+        Locate.plain_locations ~file diagnostic.message;
+    }
+  in
+  {
+    result with
+    diagnostics = List.map (diagnostic ~file) result.diagnostics;
+    warnings =
+      List.map
+        (fun (warning : Warnings.t) ->
+          let owner =
+            if String.equal warning.file "" then file else warning.file
+          in
+          {
+            warning with
+            message = Locate.plain_locations ~file:owner warning.message;
+          })
+        result.warnings;
+    required =
+      List.map
+        (fun (required : required) ->
+          {
+            required with
+            diagnostics =
+              List.map (diagnostic ~file:required.file) required.diagnostics;
+          })
+        result.required;
+  }
+
 (** The most diagnostics one check returns, syntax and typing together. *)
 let max_diagnostics = 200
 
@@ -253,37 +291,11 @@ let include_path ~(base : string) ~(from : string option) (name : string) :
   let base = match from with None -> base | Some directory -> directory in
   if Filename.is_relative name then Filename.concat base name else name
 
-(** [lexical path] is one spelling for one path: no [.] and no [..] left in
-    it, absolute when [path] was and relative when it was. The fold is
-    lexical, like the engine's own resolution: nothing here asks the
-    filesystem, so a symbolic link is not resolved and two paths that name one
-    file through different links stay different. A relative path keeps the
-    [..] that climb out of its start, as the compiler's own normalisation
-    does, so [../lib/x.jinc] is printed the way the compiler prints it. *)
-let lexical (path : string) : string =
-  let absolute = String.length path > 0 && path.[0] = '/' in
-  let parts = String.split_on_char '/' path in
-  let rec fold stack = function
-    | [] -> List.rev stack
-    | ("" | ".") :: rest -> fold stack rest
-    | ".." :: rest -> (
-        match stack with
-        | [] -> fold (if absolute then [] else [ ".." ]) rest
-        | ".." :: _ -> fold (".." :: stack) rest
-        | _ :: stack -> fold stack rest)
-    | part :: rest -> fold (part :: stack) rest
-  in
-  let body = String.concat "/" (fold [] parts) in
-  if absolute then "/" ^ body else if body = "" then "." else body
+(** One spelling for one path, and for one file; see {!Locate.lexical} and
+    {!Locate.normalise_path}. *)
+let lexical = Locate.lexical
 
-(** [normalise_path path] is one spelling for one file: an absolute path with
-    no [.] and no [..] left in it, a relative [path] taken from the process's
-    directory. It is what makes a cycle compare equal to itself however the
-    require spelled the file, and what the [loaded] set is keyed by. *)
-let normalise_path (path : string) : string =
-  if Filename.is_relative path then
-    lexical (Filename.concat (Sys.getcwd ()) path)
-  else lexical path
+let normalise_path = Locate.normalise_path
 
 (** The directory a [-I NAME=PATH] binds, as the compiler prints the files
     found through it: the compiler's loader takes a relative [PATH] from the
