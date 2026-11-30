@@ -152,10 +152,35 @@ let items_of_scope (scope : Resolve.scope) =
 
 let empty_scope = { Resolve.types = []; funs = []; vars = [] }
 
-let completion ?trigger ~(arch : Jide_jasmin.Adapter.arch) ~(index : Index.t)
-    ~(resolve : Resolve.t) ~(byte : int) () =
-  let text = index.Index.text in
+(* A byte of [now] as a byte of [before], the text the snapshot was built
+   from. The two share a prefix and a suffix; a byte in the prefix is the
+   same, a byte in the suffix moves by the change in length, and a byte in
+   the edited part maps to where the edit starts in [before]. *)
+let byte_in_snapshot ~before ~now byte =
+  let lb = String.length before and ln = String.length now in
+  let rec common_prefix i =
+    if i < lb && i < ln && before.[i] = now.[i] then common_prefix (i + 1)
+    else i
+  in
+  let prefix = common_prefix 0 in
+  let rec common_suffix i =
+    if
+      i < lb - prefix
+      && i < ln - prefix
+      && before.[lb - 1 - i] = now.[ln - 1 - i]
+    then common_suffix (i + 1)
+    else i
+  in
+  let suffix = common_suffix 0 in
+  if byte <= prefix then byte
+  else if byte >= ln - suffix then byte - (ln - lb)
+  else prefix
+
+let completion ?trigger ?text ~(arch : Jide_jasmin.Adapter.arch)
+    ~(index : Index.t) ~(resolve : Resolve.t) ~(byte : int) () =
+  let text = Option.value text ~default:index.Index.text in
   let byte = max 0 (min byte (String.length text)) in
+  let at = byte_in_snapshot ~before:index.Index.text ~now:text in
   let start = word_start text byte in
   let prefix = String.sub text start (byte - start) in
   let candidates =
@@ -170,7 +195,9 @@ let completion ?trigger ~(arch : Jide_jasmin.Adapter.arch) ~(index : Index.t)
           (Jide_jasmin.Intrinsics.names ~arch:(Jide_jasmin.Arch.to_string arch))
     | Names ->
         let scope =
-          match Resolve.scope_at resolve ~file:index.Index.file ~byte with
+          match
+            Resolve.scope_at resolve ~file:index.Index.file ~byte:(at byte)
+          with
           | Some scope -> scope
           | None -> empty_scope
         in
@@ -416,8 +443,10 @@ let intrinsic_signature ~(arch : Jide_jasmin.Adapter.arch) ~(callee : string) =
         }
 
 let signature_help ~(arch : Jide_jasmin.Adapter.arch) ?(facts = Facts.empty)
-    ~(index : Index.t) ~(resolve : Resolve.t) ~(byte : int) () =
-  match call_at index.Index.text byte with
+    ?text ~(index : Index.t) ~(resolve : Resolve.t) ~(byte : int) () =
+  let text = Option.value text ~default:index.Index.text in
+  let at = byte_in_snapshot ~before:index.Index.text ~now:text in
+  match call_at text byte with
   | None -> None
   | Some (callee, start, commas, intrinsic) -> (
       if intrinsic then
@@ -426,7 +455,8 @@ let signature_help ~(arch : Jide_jasmin.Adapter.arch) ?(facts = Facts.empty)
           (intrinsic_signature ~arch ~callee)
       else
         match
-          declaration_of_call resolve ~file:index.Index.file ~start ~callee
+          declaration_of_call resolve ~file:index.Index.file ~start:(at start)
+            ~callee
         with
         | None -> None
         | Some declaration -> (
