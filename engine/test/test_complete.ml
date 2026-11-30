@@ -935,7 +935,26 @@ let test_namespaces () =
   check "namespace: in a type position only the aliases of the namespace"
     (labels (typed "reg Small::") = []);
   check "namespace: a qualified name after a statement start"
-    (labels (typed "Small::d") = [ "Small::diff" ])
+    (labels (typed "Small::d") = [ "Small::diff" ]);
+  let half = typed "local = Small:" in
+  let signed = typed "#VPSIGN_16s" in
+  check "intrinsic: a signed vector suffix once its sign is typed"
+    (all_labels signed [ "VPSIGN_16s16" ]);
+  check "intrinsic: no signed spelling before the sign is typed"
+    (none_of (typed "#VPSIGN_16") [ "VPSIGN_16s16" ]
+    && all_labels (typed "#VPSIGN_16") [ "VPSIGN_16u16" ]);
+  check "intrinsic: the unsigned twin of a signed spelling"
+    (Jide_engine.Complete.unsigned_spelling "VPSIGN_16s16" = Some "VPSIGN_16u16"
+    && Jide_engine.Complete.unsigned_spelling "ADD_64" = None);
+  check "namespace: one colon typed of two already offers the names"
+    (all_labels half [ "Small::sum"; "Small::diff" ]);
+  check "namespace: one colon typed is part of the word"
+    (String.equal half.prefix "Small:");
+  check "namespace: a colon after a space is not part of a word"
+    (String.equal (typed "local = Small :").prefix "");
+  check "namespace: the colon of a subarray still offers the names"
+    (all_labels (typed "local = res[0:") [ "local"; "p" ]
+    && all_labels (typed "local = res[p:") [ "local"; "p" ])
 
 (* A comment and a string hide the words they hold. *)
 let test_inert () =

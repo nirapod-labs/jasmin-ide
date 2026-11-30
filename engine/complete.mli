@@ -146,6 +146,18 @@ val after_hash : arch:string -> string list -> string list
     it with a suffix, as a program writes it ([VPADD_8u32], [ADDScc]), then
     {!typing_forms}. *)
 
+val intrinsic_spellings :
+  arch:string -> prefix:string -> string list -> string list
+(** [intrinsic_spellings ~arch ~prefix names] is {!after_hash}, plus the [s]
+    spelling of every vector suffix ([VPSIGN_16s16] beside [VPSIGN_16u16]) when
+    [prefix] already asks for one: an element count followed by [s]. The
+    compiler takes the two signs as the same suffix. *)
+
+val unsigned_spelling : string -> string option
+(** [unsigned_spelling written] is [written] with the sign letter of its
+    signed vector suffix turned to [u] ([VPSIGN_16s16] to [VPSIGN_16u16]), or
+    [None] when it has no such suffix. *)
+
 val completion :
   ?trigger:trigger ->
   ?text:string ->

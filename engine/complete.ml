@@ -658,6 +658,65 @@ let after_hash ~arch names =
   in
   List.concat_map spellings names @ typing_forms
 
+(* A vector suffix is written with a sign letter between the element count and
+   the element size ([16u16]), and the compiler takes [s] and [u] there as the
+   same suffix ([Pretyping.simplify_suffix] drops the sign without a warning).
+   The table lists the [u] spelling only. Listing both for every vector
+   intrinsic would double the menu, so the [s] spellings are offered once the
+   word being typed asks for one: an element count followed by [s]. *)
+let leading_digits s =
+  let n = String.length s in
+  let rec go i = if i < n && is_digit s.[i] then go (i + 1) else i in
+  go 0
+
+let suffix_part word =
+  match String.rindex_opt word '_' with
+  | None -> None
+  | Some i ->
+      Some
+        ( String.sub word 0 (i + 1),
+          String.sub word (i + 1) (String.length word - i - 1) )
+
+let sign_at suffix =
+  let count = leading_digits suffix and n = String.length suffix in
+  if count = 0 || count >= n then None
+  else
+    let rest = String.sub suffix (count + 1) (n - count - 1) in
+    if leading_digits rest = String.length rest then Some (count, suffix.[count])
+    else None
+
+let asks_signed prefix =
+  match suffix_part prefix with
+  | None -> false
+  | Some (_, suffix) -> (
+      match sign_at suffix with Some (_, ('s' | 'S')) -> true | _ -> false)
+
+let signed_spelling written =
+  match suffix_part written with
+  | None -> None
+  | Some (head, suffix) -> (
+      match sign_at suffix with
+      | Some (count, 'u') when count + 1 < String.length suffix ->
+          Some
+            (head ^ String.mapi (fun i c -> if i = count then 's' else c) suffix)
+      | _ -> None)
+
+let unsigned_spelling written =
+  match suffix_part written with
+  | None -> None
+  | Some (head, suffix) -> (
+      match sign_at suffix with
+      | Some (count, 's') when count + 1 < String.length suffix ->
+          Some
+            (head ^ String.mapi (fun i c -> if i = count then 'u' else c) suffix)
+      | _ -> None)
+
+let intrinsic_spellings ~arch ~prefix names =
+  let spellings = after_hash ~arch names in
+  if asks_signed prefix then
+    spellings @ List.filter_map signed_spelling spellings
+  else spellings
+
 (* The label of a signature: the callee, its parameters in parentheses and its
    results after an arrow. *)
 let label (callee : string) (parameters : string list) (results : string list) =
@@ -843,91 +902,125 @@ let completion ?trigger ?text ?(read_directory = fun _ -> None)
   let text = Option.value text ~default:index.Index.text in
   let byte = max 0 (min byte (String.length text)) in
   let at = byte_in_snapshot ~before:index.Index.text ~now:text in
-  let start = word_start text byte in
-  let seen = readings text ~start byte in
-  let site = site_of text ~byte seen in
-  let start = match site with Written { start; _ } -> start | _ -> start in
-  let prefix = String.sub text start (byte - start) in
-  let position = position_of seen in
-  let matched make names =
-    List.filter_map
-      (fun name ->
-        Option.map (fun band -> make name band) (match_band ~prefix name))
-      names
-  in
-  let plain label kind detail =
-    { label; kind; detail; group = 0; band = 0; text = None; retrigger = false }
-  in
-  (* Away from a require, a slash that is a division asks for nothing: a client
-     sends a request after every slash, for the sake of a require string. *)
-  let candidates =
-    match site with
-    | Written { from; dir; _ } ->
-        path_items ~read_directory ~index ~resolve ~at ~byte ~from ~dir ~prefix
-          ~quoted:true
-    | Bare { from } ->
-        path_items ~read_directory ~index ~resolve ~at ~byte ~from ~dir:""
-          ~prefix ~quoted:false
-    | Include_names -> include_items ~resolve ~prefix
-    | No_site -> (
-        if position = Inert || (prefix = "" && byte > 0 && text.[byte - 1] = '/')
-        then []
-        else
-          match context_at text ~start trigger with
-          | Annotation_keys ->
-              matched
-                (fun key band -> { (plain key Annotation_key None) with band })
-                annotation_keys
-          | Intrinsics ->
-              let table = Jide_jasmin.Arch.to_string arch in
-              matched
-                (fun name band ->
-                  let detail =
-                    Option.map
-                      (fun (parameters, results) ->
-                        label name parameters results)
-                      (intrinsic_shape ~arch ~callee:name)
-                  in
-                  { (plain name Intrinsic detail) with band })
-                (after_hash ~arch:table
-                   (Jide_jasmin.Intrinsics.names ~arch:table))
-          | Names ->
-              let scope =
-                match
-                  Resolve.scope_at resolve ~file:index.Index.file
-                    ~byte:(at byte)
-                with
-                | Some scope -> scope
-                | None -> empty_scope
-              in
-              let qualified =
-                let rec colons index =
-                  index + 1 < String.length prefix
-                  && ((prefix.[index] = ':' && prefix.[index + 1] = ':')
-                     || colons (index + 1))
+  let run start =
+    let seen = readings text ~start byte in
+    let site = site_of text ~byte seen in
+    let start = match site with Written { start; _ } -> start | _ -> start in
+    let prefix = String.sub text start (byte - start) in
+    let position = position_of seen in
+    let matched make names =
+      List.filter_map
+        (fun name ->
+          Option.map (fun band -> make name band) (match_band ~prefix name))
+        names
+    in
+    let plain label kind detail =
+      {
+        label;
+        kind;
+        detail;
+        group = 0;
+        band = 0;
+        text = None;
+        retrigger = false;
+      }
+    in
+    (* Away from a require, a slash that is a division asks for nothing: a client
+       sends a request after every slash, for the sake of a require string. *)
+    let candidates =
+      match site with
+      | Written { from; dir; _ } ->
+          path_items ~read_directory ~index ~resolve ~at ~byte ~from ~dir
+            ~prefix ~quoted:true
+      | Bare { from } ->
+          path_items ~read_directory ~index ~resolve ~at ~byte ~from ~dir:""
+            ~prefix ~quoted:false
+      | Include_names -> include_items ~resolve ~prefix
+      | No_site -> (
+          if
+            position = Inert
+            || (prefix = "" && byte > 0 && text.[byte - 1] = '/')
+          then []
+          else
+            match context_at text ~start trigger with
+            | Annotation_keys ->
+                matched
+                  (fun key band ->
+                    { (plain key Annotation_key None) with band })
+                  annotation_keys
+            | Intrinsics ->
+                let table = Jide_jasmin.Arch.to_string arch in
+                matched
+                  (fun name band ->
+                    let detail =
+                      Option.map
+                        (fun (parameters, results) ->
+                          label name parameters results)
+                        (intrinsic_shape ~arch ~callee:name)
+                    in
+                    { (plain name Intrinsic detail) with band })
+                  (intrinsic_spellings ~arch:table ~prefix
+                     (Jide_jasmin.Intrinsics.names ~arch:table))
+            | Names ->
+                let scope =
+                  match
+                    Resolve.scope_at resolve ~file:index.Index.file
+                      ~byte:(at byte)
+                  with
+                  | Some scope -> scope
+                  | None -> empty_scope
                 in
-                colons 0
-              in
-              candidates_at position ~qualified
-                ~file:(Index.normalise index.Index.file)
-                scope)
+                let qualified =
+                  let rec colons index =
+                    index + 1 < String.length prefix
+                    && ((prefix.[index] = ':' && prefix.[index + 1] = ':')
+                       || colons (index + 1))
+                  in
+                  colons 0
+                in
+                candidates_at position ~qualified
+                  ~file:(Index.normalise index.Index.file)
+                  scope)
+    in
+    let banded =
+      match site with
+      | No_site ->
+          List.filter_map
+            (fun item ->
+              Option.map
+                (fun band -> { item with band })
+                (match_band ~prefix item.label))
+            candidates
+      | Written _ | Bare _ | Include_names -> candidates
+    in
+    let items = List.sort_uniq compare_item banded in
+    let items =
+      match site with Written _ | Bare _ -> take max_paths items | _ -> items
+    in
+    {
+      items;
+      prefix;
+      span = Jide_lang.Span.make ~start_byte:start ~end_byte:byte;
+    }
   in
-  let banded =
-    match site with
-    | No_site ->
-        List.filter_map
-          (fun item ->
-            Option.map
-              (fun band -> { item with band })
-              (match_band ~prefix item.label))
-          candidates
-    | Written _ | Bare _ | Include_names -> candidates
+  (* A single [:] right before the cursor, after a name, may be the first half
+     of a [::]: [Small:] then completes as [Small::] does. A colon is also how a
+     subarray is written ([a[0:i]]), so the qualified reading is kept only when
+     it offers something, and a number before the colon never starts one. *)
+  let normal = run (word_start text byte) in
+  let half =
+    if byte >= 2 && text.[byte - 1] = ':' && text.[byte - 2] <> ':' then
+      let start = word_start text (byte - 1) in
+      if start < byte - 1 && not (is_digit text.[start]) then Some start
+      else None
+    else None
   in
-  let items = List.sort_uniq compare_item banded in
-  let items =
-    match site with Written _ | Bare _ -> take max_paths items | _ -> items
-  in
-  { items; prefix; span = Jide_lang.Span.make ~start_byte:start ~end_byte:byte }
+  match half with
+  | Some start when String.equal normal.prefix "" -> (
+      match run start with
+      | { items = []; _ } -> normal
+      | qualified -> qualified)
+  | _ -> normal
 
 (* ------------------------------------------------------------------ *)
 (* Signature help *)
