@@ -20,7 +20,15 @@ type kind =
   | Include
   | Unknown
 
-type role = Call | Var | Type | Prim | Annot | Include_path | Declared of kind
+type role =
+  | Call
+  | Var
+  | Assigned
+  | Type
+  | Prim
+  | Annot
+  | Include_path
+  | Declared of kind
 
 type occurrence = {
   span : Jide_lang.Span.t;
@@ -343,9 +351,9 @@ and attribute_ state (attribute : Syntax.pattribute) =
 and lvalue state (lv : Syntax.plvalue) =
   match Location.unloc lv with
   | Syntax.PLIgnore -> ()
-  | PLVar ident -> use_ident state Var ident
+  | PLVar ident -> use_ident state Assigned ident
   | PLArray (_aligned, _access, _size, ident, index, length) ->
-      use_ident state Var ident;
+      use_ident state Assigned ident;
       expression state index;
       Option.iter (expression state) length
   | PLMem (_aligned, _size, address) -> expression state address
@@ -358,7 +366,7 @@ and flag_group state (labels : Syntax.pannotations) =
   List.iter
     (fun ((label : string Location.located), attribute) ->
       match attribute with
-      | None -> use_ident state Var label
+      | None -> use_ident state Assigned label
       | Some attribute ->
           let value = annotation_value (Location.unloc attribute) in
           add_occurrence state
@@ -378,7 +386,7 @@ and instruction state
   annotations state annotations_;
   let item_span = span_of_location (Location.loc instr) in
   match Location.unloc instr with
-  | Syntax.PIArrayInit ident -> use_ident state Var ident
+  | Syntax.PIArrayInit ident -> use_ident state Assigned ident
   | PIAssign (targets, _operator, value, condition) ->
       lvalues state targets;
       expression state value;
@@ -389,7 +397,7 @@ and instruction state
       block state when_true;
       Option.iter (block state) when_false
   | PIFor (ident, (_direction, first, last), body) ->
-      use_ident state Var ident;
+      use_ident state Assigned ident;
       expression state first;
       expression state last;
       block state body
@@ -583,10 +591,11 @@ let role_rank = function
   | Declared _ -> 0
   | Call -> 1
   | Var -> 2
-  | Type -> 3
-  | Prim -> 4
-  | Annot -> 5
-  | Include_path -> 6
+  | Assigned -> 3
+  | Type -> 4
+  | Prim -> 5
+  | Annot -> 6
+  | Include_path -> 7
 
 let compare_occurrence left right =
   match Jide_lang.Span.compare left.span right.span with
