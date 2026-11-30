@@ -87,6 +87,21 @@ val files : t -> Index.t list
 (** Every file the resolution reached, entry first and in the order it was
     first read. *)
 
+val idirs : t -> (string * string) list
+(** The named include paths the resolution read a [from NAME require]
+    through: the ones the document was analysed under. *)
+
+val require_path :
+  idirs:(string * string) list -> file:string -> Index.require -> string option
+(** [require_path ~idirs ~file require] is the file [require], written in
+    [file], names, as the compiler enters it: beside [file] for a bare
+    require, beside the directory the name is bound to in [idirs] for a
+    [from NAME] one, and an absolute path as it is. [None] when [NAME] is
+    bound by no include path. *)
+
+val require_target : t -> file:string -> Index.require -> string option
+(** {!require_path} under the resolution's own include paths. *)
+
 val file : t -> string -> Index.t option
 (** [file t path] is the index of [path] when the resolution reached it. *)
 
