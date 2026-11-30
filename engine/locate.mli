@@ -187,19 +187,32 @@ val outline : t -> file:string -> Types.symbol list
     A declaration's detail is the signature or type the index cut from the
     source. Nothing is walked a second time. *)
 
-val hover_at : t -> file:string -> byte:int -> Types.hover option
-(** [hover_at t ~file ~byte] is what to say about the name under the cursor: a
-    fenced block holding the declaration's signature or type, then one line
-    per annotation it carries.
+val hover_at :
+  ?arch:Jide_jasmin.Adapter.arch ->
+  t ->
+  file:string ->
+  byte:int ->
+  Types.hover option
+(** [hover_at ?arch t ~file ~byte] is what to say about the name under the
+    cursor: a fenced block holding the declaration as it was written, one
+    line per annotation it carries and, when the compiler typed it into
+    something the written form does not say, one [// typed:] line; then, as
+    Markdown below the block, the documentation comment of the declaration.
 
-    From the typed facts when the compiler typed the declaration: a
-    function's [fun_sig], a variable's kind, its type and its annotations.
-    From the index otherwise: the signature or type its walk cut from the
-    source. An annotation's value is shown only when it is text that is safe
-    to display (printable, no backtick, at most 120 bytes); when it is not,
-    the label alone is shown.
+    The first line is always the written declaration, with its storage and
+    its parameter names, taken from the index: it is the same whether or not
+    a check has left typed facts, so the header of a hover does not change
+    when a check finishes. The typed facts add a line only when they differ
+    from the written form once storage and names are set aside: a qualified
+    name, an alias spelt out, a length worked out. An annotation's value is
+    shown only when it is text that is safe to display (printable, no
+    backtick, at most 120 bytes); when it is not, the label alone is shown.
 
-    An intrinsic, an annotation label and an include path are not
-    declarations, so they hover as themselves. An unresolved name, a byte
-    that holds no occurrence and a file the resolution never reached hover as
-    [None]. *)
+    The documentation is the declaration's [Index.declaration.doc], so it is
+    found in a required file as well as in the one the cursor is in.
+
+    An intrinsic hovers as its signature, [#NAME(u256, u256) -> u256],
+    when [arch] is given and its table holds the name; without either it
+    hovers as its name. An annotation label and an include path hover as
+    themselves. An unresolved name, a byte that holds no occurrence and a
+    file the resolution never reached hover as [None]. *)

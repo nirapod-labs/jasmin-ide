@@ -37,10 +37,11 @@ named by the qualified `A::f` in `caller` and by the unqualified `f(x)` in
 `twice`. Request 2 asks the function the `require` brought in: the answer is
 the signature the required file writes, cut from its own source, and the range
 is the use here. Requests 3 and 4 ask the one function `f` from outside the
-namespace and from inside it; both show the compiler's own signature for it,
-`fn A::f(u32) -> u32`, which is the qualified name and the types the compiler
-typed it with, and each range is the name that was asked — the whole `A::f`
-in the qualified case. Request 5 asks the parameter `x` where `f` returns it,
+namespace and from inside it; both show the declaration as it is written,
+`fn f(reg u32 x) -> reg u32`, which is the same line whether or not a check
+has finished, and below it the compiler's signature, `fn A::f(u32) -> u32`,
+because the qualified name is something the written line does not say. Each
+range is the name that was asked, the whole `A::f` in the qualified case. Request 5 asks the parameter `x` where `f` returns it,
 which shows the storage and the type it was declared with. Request 6 asks the
 namespace itself.
 
@@ -73,8 +74,8 @@ run, so the record prints it as `$ROOT`; every other byte is the server's own.
   1 result {"capabilities":{"completionProvider":{"resolveProvider":false,"triggerCharacters":["#",":"]},"definitionProvider":true,"documentHighlightProvider":true,"documentSymbolProvider":true,"hoverProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"signatureHelpProvider":{"triggerCharacters":["(",","]},"textDocumentSync":1},"serverInfo":{"name":"jasmin-lsp","version":"<version>"}}
   - textDocument/publishDiagnostics {"diagnostics":[],"uri":"file://$ROOT/fixtures/entry.jazz","version":1}
   2 result {"contents":{"kind":"markdown","value":"```jasmin\nfn lib_f(reg u32 x) -> reg u32\n```"},"range":{"end":{"character":11,"line":17},"start":{"character":6,"line":17}}}
-  3 result {"contents":{"kind":"markdown","value":"```jasmin\nfn A::f(u32) -> u32\n```"},"range":{"end":{"character":10,"line":16},"start":{"character":6,"line":16}}}
-  4 result {"contents":{"kind":"markdown","value":"```jasmin\nfn A::f(u32) -> u32\n```"},"range":{"end":{"character":9,"line":9},"start":{"character":8,"line":9}}}
+  3 result {"contents":{"kind":"markdown","value":"```jasmin\nfn f(reg u32 x) -> reg u32\n// typed: fn A::f(u32) -> u32\n```"},"range":{"end":{"character":10,"line":16},"start":{"character":6,"line":16}}}
+  4 result {"contents":{"kind":"markdown","value":"```jasmin\nfn f(reg u32 x) -> reg u32\n// typed: fn A::f(u32) -> u32\n```"},"range":{"end":{"character":9,"line":9},"start":{"character":8,"line":9}}}
   5 result {"contents":{"kind":"markdown","value":"```jasmin\nreg u32 x\n```"},"range":{"end":{"character":12,"line":4},"start":{"character":11,"line":4}}}
   6 result {"contents":{"kind":"markdown","value":"```jasmin\nnamespace A\n```"},"range":{"end":{"character":11,"line":2},"start":{"character":10,"line":2}}}
   7 result null

@@ -219,12 +219,6 @@ let annotation_line ~(key : string) (value : string option) =
   | Some value when displayable value -> Printf.sprintf "#[%s=\"%s\"]" key value
   | _ -> Printf.sprintf "#[%s]" key
 
-let annotation_lines (annotations : Jide_jasmin.Facts.annotation list) =
-  List.map
-    (fun (annotation : Jide_jasmin.Facts.annotation) ->
-      annotation_line ~key:annotation.a_key annotation.a_value)
-    annotations
-
 let fence (lines : string list) : Types.markdown =
   { value = "```jasmin\n" ^ String.concat "\n" lines ^ "\n```" }
 
@@ -272,21 +266,16 @@ let variable_of (facts : Jide_jasmin.Facts.t) (declaration : Index.declaration)
         item.i_vars)
     facts.Jide_jasmin.Facts.items
 
-(* What the typed facts say, when the compiler typed the declaration. *)
-let lines_of_facts (facts : Jide_jasmin.Facts.t)
-    (declaration : Index.declaration) =
+(* What the compiler says about a declaration it typed, in the shape of the
+   line that would be written for it. *)
+let typed_line (facts : Jide_jasmin.Facts.t) (declaration : Index.declaration) =
   match function_at facts declaration with
-  | Some (item, signature) ->
-      Some (function_line item.i_name signature :: annotation_lines item.i_annot)
-  | None -> (
-      match variable_of facts declaration with
-      | Some variable ->
-          Some (variable_line variable :: annotation_lines variable.v_annot)
-      | None -> None)
+  | Some (item, signature) -> Some (function_line item.i_name signature)
+  | None -> Option.map variable_line (variable_of facts declaration)
 
 (* What the index says about the declaration's annotations. They were read
    off the walk, label and string together, so a name the compiler never
-   typed still shows the `#[ct="..."]` it was written with. *)
+   typed still shows the [#[ct="..."]] it was written with. *)
 let index_annotation_lines (declaration : Index.declaration) =
   List.map
     (fun (key, value) -> annotation_line ~key value)
@@ -313,57 +302,109 @@ let line_of_index (declaration : Index.declaration) =
       | Index.Require -> "require " ^ name
       | _ -> name)
 
-(* The lines hover shows for a declaration: its signature or type first, then
-   its annotations.
+let squash (text : string) =
+  String.concat ""
+    (String.split_on_char ' '
+       (String.map (function '\t' | '\n' | '\r' -> ' ' | c -> c) text))
 
-   The compiler's answer wins where it exists, and it carries annotations of
-   its own ([#[returnaddress=stack]] reaches [Facts] as [Some "stack"], and
-   so does a quoted string). It does not carry every declaration: a local
-   with no initialiser and no use leaves nothing behind, and neither does an
-   item that failed to type. So the index is asked for a line when the
-   compiler has none, and its annotations are taken whenever the facts gave
-   none of their own, which is the case for a declaration the compiler never
-   reached and for the statement annotations of a local. *)
+(* The lines hover shows for a declaration: first the declaration as it was
+   written, with its storage and its parameter names, then its annotations,
+   then, only when it says something the written form does not, what the
+   compiler made of it.
+
+   The first line never depends on whether a check has run. A check of a
+   file that does not type, or one still running, leaves no facts, and a
+   header that changed when they arrived would flicker in the editor; so the
+   header is always the index's, and the compiler's answer is an addition. It
+   is an addition only when it differs from the written form once storage and
+   names are set aside: a qualified name, an alias spelt out, a length
+   evaluated. A function is compared by its bare signature, [fn f(u32) ->
+   u32], and a variable by the line itself. *)
 let lines_of_declaration t (declaration : Index.declaration) =
-  let from_facts =
+  let written = line_of_index declaration in
+  let typed =
     match Hashtbl.find_opt t.facts (Index.normalise declaration.file) with
     | None -> None
-    | Some facts -> lines_of_facts facts declaration
+    | Some facts -> typed_line facts declaration
   in
-  let first, annotation_lines =
-    match from_facts with
-    | Some (signature_or_type :: annotations) -> (signature_or_type, annotations)
-    | Some [] | None -> (line_of_index declaration, [])
+  let compared =
+    match (declaration.kind, declaration.bare) with
+    | Index.Function, Some bare -> bare
+    | _ -> written
   in
-  let annotation_lines =
-    match annotation_lines with
-    | [] -> index_annotation_lines declaration
-    | annotations -> annotations
+  let additions =
+    match typed with
+    | Some line when not (String.equal (squash line) (squash compared)) ->
+        [ "// typed: " ^ line ]
+    | Some _ | None -> []
   in
-  first :: annotation_lines
+  (written :: index_annotation_lines declaration) @ additions
+
+(* The signature of an intrinsic as the compiler's table gives it. A word is
+   spelt as Jasmin spells it, [u64], and the sorts with no width as [bool]
+   and [int]. A name the table of [arch] does not hold has no signature. *)
+let intrinsic_type (ty : Jide_jasmin.Intrinsics.ty) =
+  match ty with
+  | Jide_jasmin.Intrinsics.Bool -> "bool"
+  | Jide_jasmin.Intrinsics.Int -> "int"
+  | Jide_jasmin.Intrinsics.Word { signed; bits } ->
+      (if signed then "s" else "u") ^ string_of_int bits
+  | Jide_jasmin.Intrinsics.Array { bits; length } ->
+      Printf.sprintf "u%d[%s]" bits length
+
+let intrinsic_line ~arch (name : string) =
+  match arch with
+  | None -> None
+  | Some arch -> (
+      match
+        Jide_jasmin.Intrinsics.resolve
+          ~arch:(Jide_jasmin.Arch.to_string arch)
+          name
+      with
+      | None -> None
+      | Some description ->
+          let types list = String.concat ", " (List.map intrinsic_type list) in
+          let returns =
+            match description.Jide_jasmin.Intrinsics.results with
+            | [] -> ""
+            | results -> " -> " ^ types results
+          in
+          Some
+            (Printf.sprintf "#%s(%s)%s" name
+               (types description.Jide_jasmin.Intrinsics.arguments)
+               returns)
+      | exception Invalid_argument _ -> None)
 
 (* What to say about the name at a byte: the declaration's signature or type
    and its annotations, when it is a declaration, and the name itself when it
    is a primitive, an annotation label or an include path. *)
-let hover_at t ~file ~byte =
+let hover_at ?arch t ~file ~byte =
   match Resolve.answer_at t.resolve ~file ~byte with
   | None -> None
   | Some (occurrence, answer) -> (
       let span = occurrence.Index.span in
       match answer with
       | Resolve.Resolved declaration ->
-          Some
-            {
-              Types.span;
-              contents = [ fence (lines_of_declaration t declaration) ];
-            }
+          let block = fence (lines_of_declaration t declaration) in
+          let value =
+            match declaration.Index.doc with
+            | Some doc -> block.Types.value ^ "\n\n" ^ doc
+            | None -> block.Types.value
+          in
+          Some { Types.span; contents = [ { Types.value } ] }
       | Intrinsic ->
           (* The grammar drops the [\#] that introduces a primitive, so its
              own range covers the name alone and the marker is put back. *)
           Some
             {
               Types.span;
-              contents = [ fence [ "#" ^ occurrence.name; "a primitive" ] ];
+              contents =
+                [
+                  fence
+                    (match intrinsic_line ~arch occurrence.name with
+                    | Some line -> [ line ]
+                    | None -> [ "#" ^ occurrence.name; "a primitive" ]);
+                ];
             }
       | Annotation ->
           Some
@@ -508,6 +549,11 @@ let references engine ~uri ~position ~include_declaration : location list =
   | None -> []
 
 let hover engine ~uri ~position : hover option =
+  let arch =
+    Option.map
+      (fun (snapshot : Engine.snapshot) -> snapshot.Engine.arch)
+      (Engine.snapshot engine ~uri)
+  in
   match
     with_snapshot engine ~uri ~position (fun coordinates byte (snapshot : t) ->
         Option.map
@@ -519,7 +565,7 @@ let hover engine ~uri ~position : hover option =
                 | block :: _ -> block
                 | [] -> { Types.value = "" });
             })
-          (hover_at snapshot ~file:coordinates.entry ~byte))
+          (hover_at ?arch snapshot ~file:coordinates.entry ~byte))
   with
   | Some answer -> answer
   | None -> None

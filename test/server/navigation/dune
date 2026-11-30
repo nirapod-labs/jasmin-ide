@@ -17,4 +17,5 @@
  (deps
   %{exe:../../client/jide_test_client.exe}
   %{exe:../../../lsp-server/native/main.exe}
-  fixtures/lib.jinc))
+  fixtures/lib.jinc
+  fixtures/documented.jinc))
