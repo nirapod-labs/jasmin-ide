@@ -43,6 +43,8 @@ type completion_kind =
   | Type_parameter
   | Snippet
   | Text
+  | File
+  | Folder
 
 (* A replacement of the typed word, in the protocol's own positions: the
    engine's completion has the document at hand and the protocol layer's
@@ -54,6 +56,8 @@ type completion_edit = {
   new_text : string;
 }
 
+type command = { title : string; command : string }
+
 type completion_item = {
   label : string;
   kind : completion_kind;
@@ -63,6 +67,7 @@ type completion_item = {
   sort_text : string option;
   filter_text : string option;
   text_edit : completion_edit option;
+  command : command option;
 }
 
 type signature_parameter = { label : string; documentation : markdown option }

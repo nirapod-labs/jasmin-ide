@@ -21,6 +21,9 @@ type kind =
   | Intrinsic
       (** a name the compiler's table lists for the document's architecture,
           after a [#] *)
+  | Include_name  (** a name a [from] can bind, from the include paths *)
+  | File  (** a [.jinc] or [.jazz] file, in a [require] *)
+  | Folder  (** a directory, in a [require]; its label ends in [/] *)
 
 type item = {
   label : string;
@@ -28,6 +31,8 @@ type item = {
   detail : string option;
   group : int;
   band : int;
+  text : string option;
+  retrigger : bool;
 }
 (** One completion candidate. [detail] is the declaration's own rendering
     when the index has one: a function's signature as written, a variable's
@@ -41,7 +46,32 @@ type item = {
     candidate comes from: 0 for a local, a parameter, an annotation key or an
     intrinsic, 1 for a function, global or alias of the file, 2 for one a
     required file brought in, 3 for a keyword. Clients sort by band, then
-    group, then label. *)
+    group, then label. A path takes its group from what it is: 0 for a
+    directory, 1 for a file, 2 for a file the document already requires.
+
+    [text] is what replaces the completion's {!completion.span} when it is
+    not the label, and [retrigger] asks the client to open the menu again
+    after the edit, which a directory does so that the user can go on into
+    it. *)
+
+type directory_entry = {
+  name : string;  (** the entry's own name, without its directory *)
+  directory : bool Lazy.t;
+      (** whether it is a directory, read only for an entry the typed word
+          matches and whose name is not a source file's *)
+}
+
+type read_directory = string -> directory_entry list option
+(** What the completion of a path reads: the entries of one directory, or
+    [None] when it cannot be read. It is a parameter so that a test lists a
+    tree it made up and the server lists the disk. *)
+
+val read_directory_from_disk : read_directory
+(** The entries of a directory of the file system: one [readdir], and a [stat]
+    only when the completion asks whether an entry is a directory. *)
+
+val max_paths : int
+(** The most items a path completion answers: 500. *)
 
 type completion = {
   items : item list;
@@ -119,6 +149,7 @@ val after_hash : arch:string -> string list -> string list
 val completion :
   ?trigger:trigger ->
   ?text:string ->
+  ?read_directory:read_directory ->
   arch:Jide_jasmin.Adapter.arch ->
   index:Index.t ->
   resolve:Resolve.t ->
@@ -143,6 +174,23 @@ val completion :
     sorted by {!item.band}, then {!item.group}, then label; an empty prefix
     lists everything. Nothing is looked up that is not in [arch], [index] and
     [resolve]: there is no re-check, and no file is read.
+
+    A path is completed inside the string of a [require] and of a
+    [from NAME require] (a require may list several strings), and the span
+    is then the last component of the path typed so far, so an item replaces
+    that and nothing before it. The path is read from the directory the typed
+    part names: beside the document for a bare require, beside the directory
+    [NAME] is bound to in the resolver's include paths for [from NAME], which
+    is where the compiler looks. The items are the subdirectories ([Folder],
+    labelled with a trailing slash; hidden entries and [_build] are left out)
+    and the [.jinc] and [.jazz] files ([File]), never the document itself,
+    matched on the last component the way names are, a file the document
+    already requires last. After [require] with no quote yet the items are
+    the files of the document's directory, written with their quotes, and
+    after [from] they are the names of the include paths. Nothing is read
+    unless the position is one of these, and then only the one directory,
+    through [read_directory], which by default has no entries. A slash that
+    is a division, or any slash outside a require, asks for nothing.
 
     [text] is the document as it is now, when it has changed since [index]
     was built. The word and the context are read from it, and [byte] is

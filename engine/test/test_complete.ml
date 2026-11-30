@@ -1059,7 +1059,286 @@ let test_intrinsic_details () =
   check "intrinsic: a typing form has none"
     (detail_of (typed "local = #spil") "spill" = None)
 
+(* ------------------------------------------------------------------ *)
+(* Paths and include names *)
+
+module C = Jide_engine.Complete
+
+(* A tree that exists only here. A directory lists its entries; an entry that
+   is itself a key of the tree is a directory. [stats] counts the questions
+   asked about whether an entry is a directory. *)
+let tree =
+  [
+    ( "/work/proj/src",
+      [
+        "main.jazz";
+        "a.jinc";
+        "b.jazz";
+        "sha256-core.jinc";
+        "notes.txt";
+        "lib";
+        "lib2";
+        ".hidden";
+        "_build";
+      ] );
+    ("/work/proj/src/lib", [ "x.jinc"; "deep"; "readme.md" ]);
+    ("/work/proj/src/lib/deep", [ "y.jazz" ]);
+    ("/work/proj/src/lib2", [ "z.jinc" ]);
+    ("/work/proj/src/.hidden", [ "h.jinc" ]);
+    ("/work/proj/src/_build", [ "g.jinc" ]);
+    ("/work/proj/common", [ "c.jinc"; "notes.txt" ]);
+    ("/work/proj", [ "src"; "common"; "top.jinc" ]);
+    ("/work/inc", [ "hash.jinc"; "util"; "Hash2.jazz" ]);
+    ("/work/inc/util", [ "u.jinc" ]);
+  ]
+
+let stats = ref 0
+let reads = ref []
+
+let fake : C.read_directory =
+ fun path ->
+  reads := path :: !reads;
+  let key = Jide_engine.Index.normalise path in
+  match List.assoc_opt key tree with
+  | None -> None
+  | Some names ->
+      Some
+        (List.map
+           (fun name ->
+             {
+               C.name;
+               directory =
+                 lazy
+                   (incr stats;
+                    List.mem_assoc (key ^ "/" ^ name) tree);
+             })
+           names)
+
+let document = "/work/proj/src/main.jazz"
+let idirs = [ ("std", "/work/inc") ]
+
+(* [at source] reads a source with an [@] where the cursor is, and answers the
+   completion there. The text is analysed as it stands, the marker removed. *)
+let at ?(read_directory = fake) source =
+  let byte = String.index source '@' in
+  let text =
+    String.sub source 0 byte
+    ^ String.sub source (byte + 1) (String.length source - byte - 1)
+  in
+  let resolved = resolve ~idirs document text in
+  let index = index_of resolved document in
+  C.completion ~read_directory ~arch:Jide_jasmin.Arch.X86_64 ~index
+    ~resolve:resolved ~byte ()
+
+let paths_of completion = labels completion
+
+let test_a_bare_require () =
+  let completion = at {|require "@";|} in
+  check "path: the directories and the source files beside the document"
+    (paths_of completion
+    = [ "lib/"; "lib2/"; "a.jinc"; "b.jazz"; "sha256-core.jinc" ]);
+  check "path: a directory is a folder and a file is a file"
+    (kind_of completion "lib/" = Some C.Folder
+    && kind_of completion "a.jinc" = Some C.File
+    && kind_of completion "b.jazz" = Some C.File);
+  check "path: the document itself is not offered"
+    (no_label completion "main.jazz");
+  check "path: a hidden entry, _build and another kind of file are left out"
+    (none_of completion [ ".hidden/"; "_build/"; "notes.txt"; "readme.md" ]);
+  check "path: only a directory asks for the menu again"
+    (List.for_all
+       (fun (item : C.item) -> item.retrigger = (item.kind = C.Folder))
+       completion.items);
+  check "path: a quoted item is replaced by its label"
+    (List.for_all (fun (item : C.item) -> item.text = None) completion.items)
+
+let test_the_edit_range () =
+  let source = {|require "lib/de@";|} in
+  let completion = at source in
+  let cursor = String.index source '@' in
+  check "range: the typed component is the prefix" (completion.prefix = "de");
+  check "range: the span is the last component and nothing before it"
+    (completion.span.Jide_lang.Span.start_byte = cursor - 2
+    && completion.span.Jide_lang.Span.end_byte = cursor);
+  check "range: the directory is offered with its slash"
+    (labels completion = [ "deep/" ]);
+  let empty = at {|require "../lib/@";|} in
+  check "range: after a slash the prefix is empty and the span is empty"
+    (empty.prefix = ""
+    && empty.span.Jide_lang.Span.start_byte = empty.span.Jide_lang.Span.end_byte
+    )
+
+let test_a_parent_and_nested_directories () =
+  let parent = at {|require "../@";|} in
+  check "dir: ../ lists the parent directory"
+    (paths_of parent = [ "common/"; "src/"; "top.jinc" ]);
+  let sibling = at {|require "../common/@";|} in
+  check "dir: ../common/ lists that one" (paths_of sibling = [ "c.jinc" ]);
+  let nested = at {|require "lib/@";|} in
+  check "dir: a nested directory" (paths_of nested = [ "deep/"; "x.jinc" ]);
+  let deeper = at {|require "lib/deep/@";|} in
+  check "dir: two levels down" (paths_of deeper = [ "y.jazz" ]);
+  let back = at {|require "../src/@";|} in
+  check "dir: the document is left out however its directory is spelled"
+    (no_label back "main.jazz" && has_label back "a.jinc");
+  check "dir: a directory that does not exist offers nothing"
+    ((at {|require "nowhere/@";|}).items = [])
+
+let test_several_strings () =
+  let second = at {|require "a.jinc" "@";|} in
+  check "several: the second string is completed too"
+    (has_label second "b.jazz" && has_label second "lib/");
+  let third = at {|require "a.jinc" "lib/x.jinc" "lib/@";|} in
+  check "several: the third string reads its own directory"
+    (paths_of third = [ "deep/"; "x.jinc" ])
+
+let test_from () =
+  let completion = at {|from std require "@";|} in
+  check "from: the directory the name is bound to"
+    (paths_of completion = [ "util/"; "Hash2.jazz"; "hash.jinc" ]);
+  let nested = at {|from std require "util/@";|} in
+  check "from: a directory below it" (paths_of nested = [ "u.jinc" ]);
+  check "from: a name no include path binds offers nothing"
+    ((at {|from nope require "@";|}).items = []);
+  check "from: an absolute path is refused, as the compiler refuses it"
+    ((at {|from std require "/work/proj/@";|}).items = []);
+  let second = at {|from std require "hash.jinc" "u@";|} in
+  check "from: the second string of a require" (paths_of second = [ "util/" ]);
+  let absolute = at {|require "/work/inc/@";|} in
+  check "from: a bare require may be absolute"
+    (paths_of absolute = [ "util/"; "Hash2.jazz"; "hash.jinc" ])
+
+let test_matching_a_path () =
+  let upper = at {|require "SHA@";|} in
+  check "match: a name in another case is found"
+    (paths_of upper = [ "sha256-core.jinc" ]);
+  check "match: it is band 1, as a name in another case is"
+    (match find "sha256-core.jinc" upper with
+    | Some item -> item.band = 1
+    | None -> false);
+  let part = at {|require "core@";|} in
+  check "match: the part after a dash is a part"
+    (match find "sha256-core.jinc" part with
+    | Some item -> item.band = 2
+    | None -> false);
+  let dotted = at {|require "jinc@";|} in
+  check "match: the extension is a part too" (has_label dotted "a.jinc");
+  let upper_first = at {|from std require "ha@";|} in
+  check "match: the same case comes before another case"
+    (paths_of upper_first = [ "hash.jinc"; "Hash2.jazz" ]);
+  check "match: nothing matches nothing" ((at {|require "zzz@";|}).items = [])
+
+let test_a_file_already_required () =
+  let completion = at {|require "a.jinc" "@";|} in
+  check "required: the file the document already requires comes last"
+    (paths_of completion
+    = [ "lib/"; "lib2/"; "b.jazz"; "sha256-core.jinc"; "a.jinc" ]);
+  let from = at {|from std require "hash.jinc" "@";|} in
+  check "required: through a name as well"
+    (paths_of from = [ "util/"; "Hash2.jazz"; "hash.jinc" ]);
+  let own = at {|require "a.jinc" "a@";|} in
+  check "required: the string being typed does not count"
+    (match find "a.jinc" own with Some item -> item.group = 2 | None -> false);
+  let alone = at {|require "a@";|} in
+  check "required: a file typed for the first time is an ordinary one"
+    (match find "a.jinc" alone with
+    | Some item -> item.group = 1
+    | None -> false)
+
+let test_a_require_with_no_quote () =
+  let completion = at {|require @|} in
+  check "bare: the files are offered with their quotes"
+    (match find "a.jinc" completion with
+    | Some item -> item.text = Some {|"a.jinc"|}
+    | None -> false);
+  check "bare: a directory opens its string and asks for the menu"
+    (match find "lib/" completion with
+    | Some item -> item.text = Some {|"lib/|} && item.retrigger
+    | None -> false);
+  let typed = at {|require sh@|} in
+  check "bare: the word typed is what the edit replaces"
+    (paths_of typed = [ "sha256-core.jinc" ] && typed.prefix = "sh");
+  let named = at {|from std require @|} in
+  check "bare: after from NAME, the directory the name is bound to"
+    (match find "hash.jinc" named with
+    | Some item -> item.text = Some {|"hash.jinc"|}
+    | None -> false);
+  check "bare: after a string it is the top level again"
+    (no_label (at {|require "a.jinc" @|}) "b.jazz")
+
+let test_after_from () =
+  let completion = at {|from @|} in
+  check "from: the include names are offered" (paths_of completion = [ "std" ]);
+  check "from: a name carries the directory it is bound to"
+    (match find "std" completion with
+    | Some item -> item.detail = Some "/work/inc" && item.kind = C.Include_name
+    | None -> false);
+  check "from: a typed word filters them"
+    (paths_of (at {|from st@|}) = [ "std" ]);
+  check "from: a word that fits none offers none" ((at {|from q@|}).items = []);
+  check "from: after the name only require is offered"
+    (paths_of (at {|from std @|}) = [ "require" ])
+
+let test_nothing_unasked () =
+  let division =
+    at {|export fn f(reg u64 a) -> reg u64 { reg u64 x; x = a/@1; return x; }|}
+  in
+  check "slash: a division asks for nothing" (division.items = []);
+  check "slash: a slash outside a require is not a path"
+    ((at {|param int n = 4/@2;|}).items = []);
+  check "slash: a require string in a comment is still a comment"
+    ((at {|// require "@|}).items = []);
+  check "slash: another string is not a path"
+    ((at {|export fn f(reg u64 a) -> reg u64 { assert("lib/@"); return a; }|})
+       .items = []);
+  check "default: with no directory reader nothing is listed"
+    ((C.completion ~arch:Jide_jasmin.Arch.X86_64
+        ~index:(index_of (resolve document "") document)
+        ~resolve:(resolve document "") ~text:{|require "|} ~byte:9 ())
+       .items = [])
+
+let test_the_cost_of_a_path () =
+  reads := [];
+  stats := 0;
+  ignore (at {|require "li@";|});
+  check "cost: one directory is read" (!reads = [ "/work/proj/src/" ]);
+  check "cost: only the entries that match and are not source files are asked"
+    (!stats = 2);
+  reads := [];
+  ignore (at {|require "../common/@";|});
+  check "cost: a typed directory is the one read"
+    (List.map Jide_engine.Index.normalise !reads = [ "/work/proj/common" ]);
+  let many =
+    ( "/work/proj/src/many",
+      List.init 600 (fun index -> Printf.sprintf "f%03d.jinc" index) )
+  in
+  let big : C.read_directory =
+   fun path ->
+    if String.equal (Jide_engine.Index.normalise path) (fst many) then
+      Some
+        (List.map (fun name -> { C.name; directory = lazy false }) (snd many))
+    else None
+  in
+  let capped = at ~read_directory:big {|require "many/@";|} in
+  check "cost: the list is capped"
+    (List.length capped.items = C.max_paths && C.max_paths = 500);
+  check "cost: the cap keeps the first by name"
+    (match capped.items with
+    | first :: _ -> first.label = "f000.jinc"
+    | [] -> false)
+
 let () =
+  test_a_bare_require ();
+  test_the_edit_range ();
+  test_a_parent_and_nested_directories ();
+  test_several_strings ();
+  test_from ();
+  test_matching_a_path ();
+  test_a_file_already_required ();
+  test_a_require_with_no_quote ();
+  test_after_from ();
+  test_nothing_unasked ();
+  test_the_cost_of_a_path ();
   test_a_text_newer_than_the_snapshot ();
   test_intrinsics_after_a_hash ();
   test_completion_in_a_function_body ();

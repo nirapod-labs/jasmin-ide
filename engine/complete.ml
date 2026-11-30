@@ -16,6 +16,9 @@ type kind =
   | Type_alias
   | Annotation_key
   | Intrinsic
+  | Include_name
+  | File
+  | Folder
 
 type item = {
   label : string;
@@ -23,7 +26,12 @@ type item = {
   detail : string option;
   group : int;
   band : int;
+  text : string option;
+  retrigger : bool;
 }
+
+type directory_entry = { name : string; directory : bool Lazy.t }
+type read_directory = string -> directory_entry list option
 
 type completion = {
   items : item list;
@@ -139,6 +147,10 @@ type reading = {
       (** the depth at which a [->] was met in a function header that has not
           reached its body yet *)
   inert : bool;  (** the end of the text is inside a comment or a string *)
+  string_open : (int * token list * bool) option;
+      (** when the end of the text is inside a string: the byte of its opening
+          quote, the tokens before it, and whether it opens at the level of
+          the items of the file *)
 }
 
 let is_letter = function 'a' .. 'z' | 'A' .. 'Z' | '_' -> true | _ -> false
@@ -147,6 +159,7 @@ let is_digit = function '0' .. '9' -> true | _ -> false
 let read_before (text : string) (limit : int) =
   let limit = max 0 (min limit (String.length text)) in
   let tokens = ref [] and stack = ref [] and results = ref None in
+  let string_open = ref None in
   let push token = tokens := token :: !tokens in
   let rec chars index =
     if index < limit && is_ident_char text.[index] then chars (index + 1)
@@ -202,7 +215,16 @@ let read_before (text : string) (limit : int) =
         | stop, false -> loop stop
       else if character = '"' then (
         match string_end (index + 1) with
-        | _, true -> true
+        | _, true ->
+            string_open :=
+              Some
+                ( index,
+                  !tokens,
+                  !results = None
+                  && List.for_all
+                       (fun (kind, _) -> kind = Namespace_brace)
+                       !stack );
+            true
         | stop, false ->
             push Str;
             loop stop)
@@ -253,7 +275,13 @@ let read_before (text : string) (limit : int) =
         loop (index + 1)
   in
   let inert = loop 0 in
-  { tokens = !tokens; open_ = !stack; results = !results; inert }
+  {
+    tokens = !tokens;
+    open_ = !stack;
+    results = !results;
+    inert;
+    string_open = !string_open;
+  }
 
 (* Where a word is being typed, as far as the text before it tells. *)
 type position =
@@ -391,12 +419,74 @@ let classify (reading : reading) =
 
 (* [position_at text byte] is the position of the word being typed at [byte]
    of [text]: the kind of thing the grammar allows there. *)
+let readings (text : string) ~(start : int) (byte : int) =
+  let at_cursor = read_before text byte in
+  let at_start =
+    if at_cursor.inert || start = byte then at_cursor
+    else read_before text start
+  in
+  (at_cursor, at_start)
+
+let position_of (at_cursor, at_start) =
+  if at_cursor.inert then Inert else classify at_start
+
 let position_at (text : string) (byte : int) =
   let byte = max 0 (min byte (String.length text)) in
-  let start = word_start text byte in
-  let at_cursor = read_before text byte in
-  if at_cursor.inert then Inert
-  else classify (if start = byte then at_cursor else read_before text start)
+  position_of (readings text ~start:(word_start text byte) byte)
+
+(* ------------------------------------------------------------------ *)
+(* Paths *)
+
+(* The place a path or an include name is being written. *)
+type site =
+  | Written of { from : string option; dir : string; start : int }
+      (** inside the string of a require. [dir] is the path typed so far up to
+          and with its last slash, and [start] is the byte the last component
+          starts at. *)
+  | Bare of { from : string option }  (** after [require], no quote yet *)
+  | Include_names  (** after [from] *)
+  | No_site
+
+let rec without_strings = function
+  | Str :: rest -> without_strings rest
+  | tokens -> tokens
+
+(* What the words before a require's string say about its [from]. *)
+let require_from tokens =
+  match tokens with
+  | Word "require" :: Word name :: Word "from" :: _ -> Some (Some name)
+  | Word "require" :: _ -> Some None
+  | _ -> None
+
+let item_level (reading : reading) =
+  reading.results = None
+  && List.for_all (fun (kind, _) -> kind = Namespace_brace) reading.open_
+
+let site_of (text : string) ~(byte : int) (at_cursor, at_start) =
+  match at_cursor.string_open with
+  | Some (quote, tokens, true) -> (
+      match require_from (without_strings tokens) with
+      | None -> No_site
+      | Some from ->
+          let typed = String.sub text (quote + 1) (byte - quote - 1) in
+          if String.contains typed '\n' then No_site
+          else
+            let cut =
+              match String.rindex_opt typed '/' with
+              | Some slash -> slash + 1
+              | None -> 0
+            in
+            Written
+              { from; dir = String.sub typed 0 cut; start = quote + 1 + cut })
+  | Some _ -> No_site
+  | None when at_cursor.inert || not (item_level at_start) -> No_site
+  | None -> (
+      match at_start.tokens with
+      | Word "from" :: _ -> Include_names
+      | tokens -> (
+          match require_from tokens with
+          | Some from -> Bare { from }
+          | None -> No_site))
 
 (* ------------------------------------------------------------------ *)
 (* Completion *)
@@ -421,6 +511,9 @@ let rank = function
   | Annotation_key -> 5
   | Intrinsic -> 6
   | Keyword -> 7
+  | Include_name -> 8
+  | Folder -> 9
+  | File -> 10
 
 (* How an item is told apart from its neighbours: how well the typed word
    matches it, then where it comes from, then its name. *)
@@ -465,7 +558,15 @@ let match_band ~(prefix : string) (label : string) =
 let keyword_items words =
   List.map
     (fun word ->
-      { label = word; kind = Keyword; detail = None; group = 3; band = 0 })
+      {
+        label = word;
+        kind = Keyword;
+        detail = None;
+        group = 3;
+        band = 0;
+        text = None;
+        retrigger = false;
+      })
     words
 
 (* Locals and parameters first, then what the file itself declares, then what
@@ -490,6 +591,8 @@ let items_of_bindings ~(file : string) (bindings : Resolve.binding list) =
             detail = declaration.Index.detail;
             group;
             band = 0;
+            text = None;
+            retrigger = false;
           })
         (kind_of_declaration declaration.Index.kind))
     bindings
@@ -594,73 +697,235 @@ let intrinsic_shape ~(arch : Jide_jasmin.Adapter.arch) ~(callee : string) =
         ( List.map intrinsic_label description.Jide_jasmin.Intrinsics.arguments,
           List.map intrinsic_label description.Jide_jasmin.Intrinsics.results )
 
-let completion ?trigger ?text ~(arch : Jide_jasmin.Adapter.arch)
-    ~(index : Index.t) ~(resolve : Resolve.t) ~(byte : int) () =
+(* The most items a path completion answers: a directory with more files than
+   this is narrowed by typing, not listed whole. *)
+let max_paths = 500
+
+let read_directory_from_disk : read_directory =
+ fun path ->
+  match Sys.readdir path with
+  | exception Sys_error _ -> None
+  | names ->
+      Some
+        (Array.to_list
+           (Array.map
+              (fun name ->
+                {
+                  name;
+                  directory =
+                    lazy
+                      (try Sys.is_directory (Filename.concat path name)
+                       with Sys_error _ -> false);
+                })
+              names))
+
+let is_source name =
+  Filename.check_suffix name ".jinc" || Filename.check_suffix name ".jazz"
+
+let is_hidden name =
+  String.equal name "" || name.[0] = '.' || String.equal name "_build"
+
+(* A file name is matched like a name, and also by the parts a dash or a dot
+   separates, so [core] finds [sha256-core.jinc]. *)
+let path_band ~prefix name =
+  match match_band ~prefix name with
+  | Some band -> Some band
+  | None ->
+      match_band ~prefix
+        (String.map (function '-' | '.' -> '_' | c -> c) name)
+
+(* The files a require names are written beside the file that writes them, or
+   beside the directory [from NAME] binds, and the compiler refuses an
+   absolute path after [from]. The candidates are the directories and the
+   source files of the one directory the typed path names, matched by its last
+   component. *)
+let path_items ~(read_directory : read_directory) ~(index : Index.t)
+    ~(resolve : Resolve.t) ~at ~byte ~from ~dir ~prefix ~quoted =
+  let file = index.Index.file in
+  let idirs = Resolve.idirs resolve in
+  let base =
+    match from with
+    | None ->
+        if Filename.is_relative file then None else Some (Filename.dirname file)
+    | Some name -> List.assoc_opt name idirs
+  in
+  let directory =
+    match base with
+    | None -> None
+    | Some base ->
+        if Filename.is_relative dir then Some (Filename.concat base dir)
+        else if from = None then Some dir
+        else None
+  in
+  match directory with
+  | None -> []
+  | Some directory -> (
+      match read_directory directory with
+      | None -> []
+      | Some entries ->
+          let here = at byte in
+          let required =
+            List.filter_map
+              (fun (require : Index.require) ->
+                let span = require.Index.written_span in
+                if
+                  span.Jide_lang.Span.start_byte < here
+                  && here < span.Jide_lang.Span.end_byte
+                then None
+                else
+                  Option.map Index.normalise
+                    (Resolve.require_path ~idirs ~file require))
+              index.Index.requires
+          in
+          let self = Index.normalise file in
+          let item ~path name ~folder band =
+            if folder then
+              {
+                label = name ^ "/";
+                kind = Folder;
+                detail = None;
+                group = 0;
+                band;
+                text = (if quoted then None else Some ("\"" ^ name ^ "/"));
+                retrigger = true;
+              }
+            else
+              {
+                label = name;
+                kind = File;
+                detail = None;
+                group = (if List.mem path required then 2 else 1);
+                band;
+                text = (if quoted then None else Some ("\"" ^ name ^ "\""));
+                retrigger = false;
+              }
+          in
+          List.filter_map
+            (fun entry ->
+              let name = entry.name in
+              let path = Index.normalise (Filename.concat directory name) in
+              if is_hidden name || String.equal self path then None
+              else
+                match path_band ~prefix name with
+                | None -> None
+                | Some band ->
+                    if is_source name then
+                      Some (item ~path name ~folder:false band)
+                    else if Lazy.force entry.directory then
+                      Some (item ~path name ~folder:true band)
+                    else None)
+            entries)
+
+let include_items ~(resolve : Resolve.t) ~prefix =
+  List.filter_map
+    (fun (name, path) ->
+      Option.map
+        (fun band ->
+          {
+            label = name;
+            kind = Include_name;
+            detail = Some path;
+            group = 0;
+            band;
+            text = None;
+            retrigger = false;
+          })
+        (match_band ~prefix name))
+    (Resolve.idirs resolve)
+
+let rec take count = function
+  | item :: rest when count > 0 -> item :: take (count - 1) rest
+  | _ -> []
+
+let completion ?trigger ?text ?(read_directory = fun _ -> None)
+    ~(arch : Jide_jasmin.Adapter.arch) ~(index : Index.t) ~(resolve : Resolve.t)
+    ~(byte : int) () =
   let text = Option.value text ~default:index.Index.text in
   let byte = max 0 (min byte (String.length text)) in
   let at = byte_in_snapshot ~before:index.Index.text ~now:text in
   let start = word_start text byte in
+  let seen = readings text ~start byte in
+  let site = site_of text ~byte seen in
+  let start = match site with Written { start; _ } -> start | _ -> start in
   let prefix = String.sub text start (byte - start) in
-  let position = position_at text byte in
+  let position = position_of seen in
   let matched make names =
     List.filter_map
       (fun name ->
         Option.map (fun band -> make name band) (match_band ~prefix name))
       names
   in
-  let candidates =
-    if position = Inert then []
-    else
-      match context_at text ~start trigger with
-      | Annotation_keys ->
-          matched
-            (fun key band ->
-              {
-                label = key;
-                kind = Annotation_key;
-                detail = None;
-                group = 0;
-                band;
-              })
-            annotation_keys
-      | Intrinsics ->
-          let table = Jide_jasmin.Arch.to_string arch in
-          matched
-            (fun name band ->
-              let detail =
-                Option.map
-                  (fun (parameters, results) -> label name parameters results)
-                  (intrinsic_shape ~arch ~callee:name)
-              in
-              { label = name; kind = Intrinsic; detail; group = 0; band })
-            (after_hash ~arch:table (Jide_jasmin.Intrinsics.names ~arch:table))
-      | Names ->
-          let scope =
-            match
-              Resolve.scope_at resolve ~file:index.Index.file ~byte:(at byte)
-            with
-            | Some scope -> scope
-            | None -> empty_scope
-          in
-          let qualified =
-            let rec colons index =
-              index + 1 < String.length prefix
-              && ((prefix.[index] = ':' && prefix.[index + 1] = ':')
-                 || colons (index + 1))
-            in
-            colons 0
-          in
-          candidates_at position ~qualified
-            ~file:(Index.normalise index.Index.file)
-            scope
+  let plain label kind detail =
+    { label; kind; detail; group = 0; band = 0; text = None; retrigger = false }
   in
+  (* Away from a require, a slash that is a division asks for nothing: a client
+     sends a request after every slash, for the sake of a require string. *)
+  let candidates =
+    match site with
+    | Written { from; dir; _ } ->
+        path_items ~read_directory ~index ~resolve ~at ~byte ~from ~dir ~prefix
+          ~quoted:true
+    | Bare { from } ->
+        path_items ~read_directory ~index ~resolve ~at ~byte ~from ~dir:""
+          ~prefix ~quoted:false
+    | Include_names -> include_items ~resolve ~prefix
+    | No_site -> (
+        if position = Inert || (prefix = "" && byte > 0 && text.[byte - 1] = '/')
+        then []
+        else
+          match context_at text ~start trigger with
+          | Annotation_keys ->
+              matched
+                (fun key band -> { (plain key Annotation_key None) with band })
+                annotation_keys
+          | Intrinsics ->
+              let table = Jide_jasmin.Arch.to_string arch in
+              matched
+                (fun name band ->
+                  let detail =
+                    Option.map
+                      (fun (parameters, results) ->
+                        label name parameters results)
+                      (intrinsic_shape ~arch ~callee:name)
+                  in
+                  { (plain name Intrinsic detail) with band })
+                (after_hash ~arch:table
+                   (Jide_jasmin.Intrinsics.names ~arch:table))
+          | Names ->
+              let scope =
+                match
+                  Resolve.scope_at resolve ~file:index.Index.file
+                    ~byte:(at byte)
+                with
+                | Some scope -> scope
+                | None -> empty_scope
+              in
+              let qualified =
+                let rec colons index =
+                  index + 1 < String.length prefix
+                  && ((prefix.[index] = ':' && prefix.[index + 1] = ':')
+                     || colons (index + 1))
+                in
+                colons 0
+              in
+              candidates_at position ~qualified
+                ~file:(Index.normalise index.Index.file)
+                scope)
+  in
+  let banded =
+    match site with
+    | No_site ->
+        List.filter_map
+          (fun item ->
+            Option.map
+              (fun band -> { item with band })
+              (match_band ~prefix item.label))
+          candidates
+    | Written _ | Bare _ | Include_names -> candidates
+  in
+  let items = List.sort_uniq compare_item banded in
   let items =
-    candidates
-    |> List.filter_map (fun item ->
-           Option.map
-             (fun band -> { item with band })
-             (match_band ~prefix item.label))
-    |> List.sort_uniq compare_item
+    match site with Written _ | Bare _ -> take max_paths items | _ -> items
   in
   { items; prefix; span = Jide_lang.Span.make ~start_byte:start ~end_byte:byte }
 
