@@ -1012,10 +1012,11 @@ let selftest () =
   let leaky_engine () =
     let seen_other = ref false in
     Engine.create
-      ~check:(fun ~context ~arch ~call_conv ~file ~text ~idirs ->
+      ~check:(fun ~read ~context ~arch ~call_conv ~file ~text ~idirs ->
         if not (String.equal text program) then seen_other := true;
         let result =
-          Jide_jasmin.Adapter.check ~context arch call_conv ~file ~text ~idirs
+          Jide_jasmin.Adapter.check ~resolve:read ~context arch call_conv ~file
+            ~text ~idirs
         in
         if !seen_other && String.equal text program then
           {
