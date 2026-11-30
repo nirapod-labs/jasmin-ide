@@ -71,7 +71,7 @@ jobs:
     env:
       DUNE: opam exec -- dune
       CORPUS: ${{ github.workspace }}-libjade
-      LIBJADE: 76579946c7c12078fd854ff7226bc0e4a31fbdf4
+      LIBJADE: 519f154039dbc3af58d638c812843b274cce4552
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -97,7 +97,7 @@ jobs:
       - name: Libjade at the pin
         run: |
           git init -q "$CORPUS"
-          git -C "$CORPUS" fetch -q --depth 1 https://github.com/formosa-crypto/libjade "$LIBJADE"
+          git -C "$CORPUS" fetch -q --depth 1 https://github.com/formosa-crypto/formosa-libjade "$LIBJADE"
           git -C "$CORPUS" checkout -q FETCH_HEAD
 
       - name: Context
