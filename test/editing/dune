@@ -1,0 +1,16 @@
+; The editing harness: it deletes a name or an argument list from a corpus
+; file and types it back one character at a time, and asks what the editor
+; offers at every step. It needs a corpus, which this repository does not
+; carry, so `dune runtest` runs only its self-test: the same code over a small
+; program, and the planted defects in the server's answers that the run must
+; report. `make retype` runs the measurement over the corpus named by CORPUS.
+
+(executable
+ (name retype)
+ (modules retype)
+ (libraries jide_engine jide_jasmin jide_lang jide_harness unix))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:retype.exe} --selftest)))
