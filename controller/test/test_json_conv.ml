@@ -82,19 +82,121 @@ let test_diagnostic () =
     (Jide_controller.Json_conv.diagnostic_json ~uri:"file:///a.jazz" lines
        (diagnostic ~start_byte:0 ~end_byte:1 "unexpected token"))
     {|{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"severity":1,"source":"jasmin","message":"unexpected token"}|};
-  check_json "diagnostic: a code, a warning, and a related place"
+  let range_0_1 =
+    {|{"start":{"line":0,"character":0},"end":{"line":0,"character":1}}|}
+  in
+  let href code =
+    "https://github.com/nirapod-labs/jasmin-ide/blob/main/docs/diagnostics.md#"
+    ^ code
+  in
+  check_json "diagnostic: a code carries the link to its explanation"
     (Jide_controller.Json_conv.diagnostic_json ~uri:"file:///a.jazz" lines
-       (diagnostic ~code:Jide_lang.Code.type_error ~severity:Diagnostic.Warning
+       (diagnostic ~code:Jide_lang.Code.unknown_variable ~start_byte:0
+          ~end_byte:1 "unknown variable: `x'"))
+    (Printf.sprintf
+       {|{"range":%s,"severity":1,"code":"unknown-variable","codeDescription":{"href":"%s"},"source":"jasmin","message":"unknown variable: `x'"}|}
+       range_0_1 (href "unknown-variable"));
+  check_json "diagnostic: what only the server reports says so"
+    (Jide_controller.Json_conv.diagnostic_json ~uri:"file:///a.jazz" lines
+       (diagnostic ~code:Jide_lang.Code.unparsed_item ~start_byte:0 ~end_byte:1
+          "an item could not be parsed and is not in the tree"))
+    (Printf.sprintf
+       {|{"range":%s,"severity":1,"code":"unparsed-item","codeDescription":{"href":"%s"},"source":"jasmin-lsp","message":"an item could not be parsed and is not in the tree"}|}
+       range_0_1 (href "unparsed-item"));
+  check_json "diagnostic: an unused variable is tagged unnecessary"
+    (Jide_controller.Json_conv.diagnostic_json ~uri:"file:///a.jazz" lines
+       (diagnostic ~code:Jide_lang.Code.unused_variable
+          ~severity:Diagnostic.Warning ~start_byte:0 ~end_byte:1
+          "unused variable x"))
+    (Printf.sprintf
+       {|{"range":%s,"severity":2,"code":"unused-variable","codeDescription":{"href":"%s"},"source":"jasmin","message":"unused variable x","tags":[1]}|}
+       range_0_1 (href "unused-variable"));
+  check_json "diagnostic: a deprecated feature is tagged deprecated"
+    (Jide_controller.Json_conv.diagnostic_json ~uri:"file:///a.jazz" lines
+       (diagnostic ~code:Jide_lang.Code.deprecated_syntax
+          ~severity:Diagnostic.Warning ~start_byte:0 ~end_byte:1
+          "Syntax (int)e is deprecated"))
+    (Printf.sprintf
+       {|{"range":%s,"severity":2,"code":"deprecated-syntax","codeDescription":{"href":"%s"},"source":"jasmin","message":"Syntax (int)e is deprecated","tags":[2]}|}
+       range_0_1 (href "deprecated-syntax"));
+  check_json "diagnostic: a related place in the same file"
+    (Jide_controller.Json_conv.diagnostic_json ~uri:"file:///a.jazz" lines
+       (diagnostic ~code:Jide_lang.Code.duplicate_function ~start_byte:0
+          ~end_byte:1
           ~related:
             [
               {
                 Diagnostic.place =
                   Diagnostic.Here (Span.make ~start_byte:4 ~end_byte:5);
-                message = "declared here";
+                message = "first declared here";
               };
             ]
-          ~start_byte:0 ~end_byte:1 "unused variable"))
-    {|{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"severity":2,"code":"type-error","codeDescription":{"href":"https://github.com/nirapod-labs/jasmin-ide/blob/main/docs/diagnostics.md#type-error"},"source":"jasmin","message":"unused variable","relatedInformation":[{"location":{"uri":"file:///a.jazz","range":{"start":{"line":1,"character":0},"end":{"line":1,"character":1}}},"message":"declared here"}]}|}
+          "The function f is already declared"))
+    (Printf.sprintf
+       {|{"range":%s,"severity":1,"code":"duplicate-function","codeDescription":{"href":"%s"},"source":"jasmin","message":"The function f is already declared","relatedInformation":[{"location":{"uri":"file:///a.jazz","range":{"start":{"line":1,"character":0},"end":{"line":1,"character":1}}},"message":"first declared here"}]}|}
+       range_0_1
+       (href "duplicate-function"));
+  (* A place in another file is already in the protocol's positions and under
+     that file's uri, and the document's own line index plays no part in it. *)
+  check_json "diagnostic: a related place in another file"
+    (Jide_controller.Json_conv.diagnostic_json ~uri:"file:///a.jazz" lines
+       (diagnostic ~code:Jide_lang.Code.duplicate_function ~start_byte:0
+          ~end_byte:1
+          ~related:
+            [
+              {
+                Diagnostic.place =
+                  Diagnostic.Elsewhere
+                    {
+                      uri = "file:///lib.jinc";
+                      start = Position.make ~line:7 ~character:3;
+                      stop = Position.make ~line:7 ~character:12;
+                    };
+                message = "first declared here";
+              };
+            ]
+          "The function f is already declared"))
+    (Printf.sprintf
+       {|{"range":%s,"severity":1,"code":"duplicate-function","codeDescription":{"href":"%s"},"source":"jasmin","message":"The function f is already declared","relatedInformation":[{"location":{"uri":"file:///lib.jinc","range":{"start":{"line":7,"character":3},"end":{"line":7,"character":12}}},"message":"first declared here"}]}|}
+       range_0_1
+       (href "duplicate-function"));
+  check_json "diagnostic: the related places keep their order"
+    (Jide_controller.Json_conv.diagnostic_json ~uri:"file:///a.jazz" lines
+       (diagnostic ~start_byte:0 ~end_byte:1
+          ~related:
+            [
+              {
+                Diagnostic.place =
+                  Diagnostic.Here (Span.make ~start_byte:4 ~end_byte:5);
+                message = "one";
+              };
+              {
+                Diagnostic.place =
+                  Diagnostic.Here (Span.make ~start_byte:0 ~end_byte:1);
+                message = "two";
+              };
+            ]
+          "m"))
+    (Printf.sprintf
+       {|{"range":%s,"severity":1,"source":"jasmin","message":"m","relatedInformation":[{"location":{"uri":"file:///a.jazz","range":{"start":{"line":1,"character":0},"end":{"line":1,"character":1}}},"message":"one"},{"location":{"uri":"file:///a.jazz","range":%s},"message":"two"}]}|}
+       range_0_1 range_0_1);
+  (* Every code the server can emit gets its link, whatever it is. *)
+  List.iter
+    (fun code ->
+      let json =
+        Jide_controller.Json_conv.diagnostic_json ~uri:"file:///a.jazz" lines
+          (diagnostic ~code ~start_byte:0 ~end_byte:1 "m")
+      in
+      let member name = Yojson.Safe.Util.member name json in
+      check
+        (Printf.sprintf "diagnostic: %s has its code and its link"
+           (Jide_lang.Code.name code))
+        (member "code" = `String (Jide_lang.Code.name code)
+        && member "codeDescription"
+           = `Assoc [ ("href", `String (Jide_lang.Code.href code)) ]
+        && member "source"
+           = `String (Jide_lang.Code.source_name (Jide_lang.Code.source code))))
+    Jide_lang.Code.all
 
 let test_publish () =
   let lines = Line_index.create accented in
