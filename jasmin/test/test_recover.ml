@@ -1070,8 +1070,59 @@ let test_nameless_stub () =
   check "nameless: it is still reported"
     (List.exists
        (fun (diagnostic : Jide_lang.Diagnostic.t) ->
-         contains diagnostic.message "an item could not be parsed")
+         contains diagnostic.message "this type could not be parsed")
        (Jide_jasmin.Parse.diagnostics parsed))
+
+(* A stub is named only from where the grammar puts the name. A header that
+   lost its own name still holds identifiers, and taking one of them names the
+   wrong thing: the first parameter of a function, the type alias of a global,
+   the first function in a namespace. *)
+let test_lost_names () =
+  let ok = "\n\nfn ok(reg u32 a) -> reg u32 {\n  return a;\n}\n" in
+  let stub_of text =
+    match Jide_jasmin.Parse.dropped (parse text) with
+    | [ Jide_jasmin.Recover.Dropped { kind; name; _ } ] -> Some (kind, name)
+    | _ -> None
+  in
+  let message_of text =
+    match
+      List.find_opt
+        (fun (diagnostic : Jide_lang.Diagnostic.t) ->
+          contains diagnostic.message "could not be parsed")
+        (Jide_jasmin.Parse.diagnostics (parse text))
+    with
+    | Some diagnostic -> diagnostic.Jide_lang.Diagnostic.message
+    | None -> ""
+  in
+  let lost_function =
+    "inline fn (reg u256 x, reg u256 ror8) -> reg u256 {\n  return x;\n}" ^ ok
+  in
+  check "lost name: a function is not named after its first parameter"
+    (stub_of lost_function = Some (Jide_jasmin.Recover.Function, None));
+  check "lost name: the message names no function"
+    (message_of lost_function
+   = "this function could not be parsed and is not in the tree");
+  check "lost name: a function with no modifier either"
+    (stub_of ("fn (reg u32 x) -> reg u32 {\n  return x;\n}" ^ ok)
+    = Some (Jide_jasmin.Recover.Function, None));
+  check "lost name: a function that kept its name is named"
+    (stub_of ("fn kept(reg u32 x -> reg u32 {\n  return x;\n}" ^ ok)
+    = Some (Jide_jasmin.Recover.Function, Some "kept"));
+  check "lost name: a type alias is not named after its target"
+    (stub_of ("type = mytype[N];" ^ ok) = Some (Jide_jasmin.Recover.Type, None));
+  check "lost name: an exec is not named after a later identifier"
+    (stub_of ("exec (a:b, mem);" ^ ok) = Some (Jide_jasmin.Recover.Exec, None));
+  check "lost name: a namespace is not named after its first function"
+    (stub_of
+       ("namespace = {\n  fn inner(reg u32 a) -> reg u32 { return a; }\n}" ^ ok)
+    = Some (Jide_jasmin.Recover.Namespace, None));
+  check "lost name: a parameter with one identifier before the = is unnamed"
+    (stub_of ("param mytype = ;" ^ ok)
+    = Some (Jide_jasmin.Recover.Parameter, None));
+  check "lost name: a global with one identifier before the = is unnamed"
+    (stub_of ("mytype = ;" ^ ok) = Some (Jide_jasmin.Recover.Item, None));
+  check "lost name: an item says what it is when it has no kind"
+    (contains (message_of ("mytype = ;" ^ ok)) "an item could not be parsed")
 
 (* No two stubs may stand for the same bytes: a consumer that lists them
    would show the same broken item twice. *)
@@ -1524,6 +1575,7 @@ let () =
   test_namespace_and_the_items_after_it ();
   test_stub_names_the_item ();
   test_nameless_stub ();
+  test_lost_names ();
   test_stubs_do_not_overlap ();
   test_no_function_from_a_string ();
   test_blanked_bytes_are_reported ();

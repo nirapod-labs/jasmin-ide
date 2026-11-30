@@ -84,7 +84,8 @@ type kind =
 type dropped =
   | Dropped of {
       kind : kind;  (** The item's keyword, or [Item]. *)
-      name : string option;  (** Its name, when the header was readable. *)
+      name : string option;
+          (** Its name, when the header gives it where the grammar puts it. *)
       namespace : string option;
           (** The namespace the item was in, qualified ([A::B]), or [None] at
               the top level. A reference to the item from outside the
@@ -112,8 +113,10 @@ let kind_name = function
 (** The diagnostic one stub produces. The compiler reports the first fault it
     meets and stops there, so a file with a second broken item would lose it
     from the tree and from the diagnostics at once: a stub is present in both
-    or it is present in neither. The message names the item, so two holes in
-    one file are two distinguishable markers.
+    or it is present in neither. The message names the item when its name was
+    read from where the grammar puts it, and says only what kind of item it
+    was otherwise: a name taken from anywhere else, such as a parameter of a
+    function whose own name was deleted, would be wrong.
 
     The marker is placed on the token the parse stopped at, not on the first
     byte of the hole: a hole that begins at byte zero would otherwise be
@@ -125,7 +128,10 @@ let diagnostic_of_dropped = function
       let what =
         match name with
         | Some name -> Printf.sprintf "the %s `%s'" (kind_name kind) name
-        | None -> Printf.sprintf "an item"
+        | None -> (
+            match kind with
+            | Item -> "an item"
+            | kind -> Printf.sprintf "this %s" (kind_name kind))
       in
       Jide_lang.Diagnostic.make ~code:"parse" ~source:"jasmin"
         ~severity:Jide_lang.Diagnostic.Error at
@@ -362,37 +368,47 @@ let dropped_of scan ~from ~upto ~at =
       | Some kind -> Some (kind, index)
       | None -> keyword (index + 1)
   in
-  (* The first name at or after [from], and the last one before [upto]. A
-     parameter and a global are named after their type, so their name is the
-     one next to the [=], not the first one in the header. *)
-  let rec first_name index =
-    if index >= upto then None
-    else
-      match (Scan.token scan index).token with
-      | Parser.NID name -> Some name
-      | _ -> first_name (index + 1)
+  (* A name is read only from the place the grammar puts it, never from the
+     first or the last identifier that happens to be in the region. A broken
+     header holds other identifiers: the parameters of a function whose name
+     was deleted, the type alias in front of a global, the first function of a
+     namespace whose name was deleted. Naming one of those would tell the user
+     the wrong thing and would hide a reference to a name that does not exist,
+     so a name that cannot be read from its own place is [None]. *)
+  let token_at index =
+    if index >= from && index < upto then Some (Scan.token scan index).token
+    else None
   in
-  let last_name ~from ~upto =
-    let found = ref None in
-    for index = from to upto - 1 do
-      match (Scan.token scan index).token with
-      | Parser.NID name -> found := Some name
-      | _ -> ()
-    done;
-    !found
+  let identifier_at index =
+    match token_at index with Some (Parser.NID name) -> Some name | _ -> None
   in
+  (* The identifier right after the keyword at [at]: the grammar writes the
+     name of a function, a type alias, an exec and a namespace there, and
+     nothing else can be the first token after the keyword. *)
+  let named_after at = identifier_at (at + 1) in
   let rec first_eq index =
     if index >= upto then None
     else if (Scan.token scan index).token = Parser.EQ then Some index
     else first_eq (index + 1)
   in
+  (* A parameter and a global are written [type name =]. The name is the
+     identifier next to the [=], but only when something in front of it can
+     be its type: [mytype = 3] is a name with no type as well as a type alias
+     with no name, and nothing says which. *)
+  let name_before_eq ~first eq =
+    if eq - 1 > first then identifier_at (eq - 1) else None
+  in
   let declared kind at =
     match kind with
-    | Parameter | Global -> (
+    | Parameter -> (
         match first_eq (at + 1) with
-        | Some eq -> last_name ~from:(at + 1) ~upto:eq
-        | None -> first_name (at + 1))
-    | _ -> first_name (at + 1)
+        | Some eq -> name_before_eq ~first:(at + 1) eq
+        | None -> None)
+    | Function | Exec | Type | Namespace -> named_after at
+    | Require -> (
+        (* The name of a [from NAME require] is the name of an include path. *)
+        match token_at at with Some Parser.FROM -> named_after at | _ -> None)
+    | Global | Item -> None
   in
   let kind, name =
     match keyword from with
@@ -401,31 +417,32 @@ let dropped_of scan ~from ~upto ~at =
         (* No keyword left in the region: the broken item lost the one it
            began with, which is what deleting [fn] does. A region that begins
            with [inline] or [export] is a function: at item level those two
-           begin nothing else. Otherwise its first token is the name, and a
-           name followed by a parenthesis names a function; a name before an
-           [=] names a global. *)
-        match
-          if from < upto then Some (Scan.token scan from).token else None
-        with
-        | Some (Parser.INLINE | Parser.EXPORT) -> (Function, first_name from)
+           begin nothing else. Its name is the identifier after them, when a
+           parenthesis follows it. Otherwise a name followed by a parenthesis
+           names a function, and a name before an [=] names a global. *)
+        let rec after_modifiers index =
+          match token_at index with
+          | Some (Parser.INLINE | Parser.EXPORT) -> after_modifiers (index + 1)
+          | _ -> index
+        in
+        let function_name index =
+          match (identifier_at index, token_at (index + 1)) with
+          | Some name, Some Parser.LPAREN -> Some name
+          | _ -> None
+        in
+        match token_at from with
+        | Some (Parser.INLINE | Parser.EXPORT) ->
+            (Function, function_name (after_modifiers from))
         | _ -> (
             match first_eq from with
             | Some eq -> (
-                match last_name ~from ~upto:eq with
+                match name_before_eq ~first:from eq with
                 | Some name -> (Global, Some name)
                 | None -> (Item, None))
             | None -> (
-                match
-                  if from < upto then Some (Scan.token scan from).token
-                  else None
-                with
-                | Some (Parser.NID name) ->
-                    let called =
-                      from + 1 < upto
-                      && (Scan.token scan (from + 1)).token = Parser.LPAREN
-                    in
-                    ((if called then Function else Item), Some name)
-                | _ -> (Item, None))))
+                match function_name from with
+                | Some name -> (Function, Some name)
+                | None -> (Item, None))))
   in
   Dropped
     {
