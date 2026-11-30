@@ -58,6 +58,7 @@ val project_diagnostics : t -> Jide_lang.Diagnostic.t list
     [Project.diagnostics] gives them. Empty when the file is fine or absent. *)
 
 type checker =
+  read:(string -> string option) ->
   context:string list ->
   arch:Jide_jasmin.Adapter.arch ->
   call_conv:Jide_jasmin.Adapter.call_conv ->
@@ -67,8 +68,11 @@ type checker =
   Jide_jasmin.Adapter.check_result
 (** The check the engine runs on a text, in the context the stage below works
     out: the files the compiler enters before the document, outermost first,
-    with the empty list for a file checked on its own. Only a test replaces
-    it: the server takes the adapter's. *)
+    with the empty list for a file checked on its own. [read] is the reader
+    the check reads a required file through: the editor's buffer when the file
+    is open and the disk otherwise, which is {!read_file}, with a note of every
+    path it is asked for. Only a test replaces the check: the server takes the
+    adapter's. *)
 
 type context_stage =
   entries:string list ->
@@ -83,6 +87,23 @@ type context_stage =
 val create : ?check:checker -> ?context:context_stage -> unit -> t
 (** [create ?check ?context ()] is an empty store. [check] defaults to
     [Jide_jasmin.Adapter.check] and [context] to [Context.of_file]. *)
+
+val reload_projects : t -> unit
+(** [reload_projects t] forgets every project file read so far, the entries
+    found under a directory, the resolutions and the stored analyses, and reads
+    the root's own project again. A client calls it when a [jasmin.json]
+    changed, appeared or went. The engine reads a project once per directory,
+    so nothing else would see the change. The open documents are kept, and
+    a later {!check} analyses each under the project it now finds. *)
+
+val file_changed : t -> entries_changed:bool -> unit
+(** [file_changed t ~entries_changed] tells the engine that a [.jazz] or
+    [.jinc] file changed on disk. The resolutions go, because nothing else
+    tells them. The stored analyses stay: {!check} reads every file an
+    analysis read and finds the ones that differ. [entries_changed] is true
+    when a file appeared or went. That can change the entry set and the
+    folders inference picks from, so the engine finds both again and drops
+    every stored analysis. *)
 
 val set_root : t -> string option -> unit
 (** [set_root t root] records the workspace root and reads the project file at
@@ -261,18 +282,33 @@ type analysis = {
       (** The files the document requires that hold an error, each with the
           uri it is published against. Empty when every file it reads is
           fine. *)
+  reads : (string * string option) list;
+      (** Every path the check, the context stage and the resolver asked the
+          reader for, each with a digest of the text it got ([None] when the
+          path had none), in the order they were first asked. A later {!check}
+          reuses the analysis only while every one of them still reads the
+          same, from an open buffer or from the disk. *)
 }
 
 val check : t -> uri:string -> analysis option
 (** [check t ~uri] analyses the open document [uri] when its version or a
-    digest of its text changed since the last analysis, and returns the
-    analysis stored before otherwise, which costs a digest of the text.
+    digest of its text changed since the last analysis, or when a file the
+    analysis read ({!analysis.reads}) now reads differently, and returns the
+    analysis stored before otherwise. That costs a digest of the text and a
+    read of each file the analysis read.
 
     The analysis is total: a document over [max_bytes] is not parsed, and an
     exception anywhere in the pipeline — the check, the mapping of its
     diagnostics, the context — becomes one [internal] diagnostic, so the
     value returned is never an exception and the next call still works.
     [None] means no such document is open. *)
+
+val dependents : t -> uri:string -> string list
+(** [dependents t ~uri] are the uris of the other open documents whose last
+    analysis read the file [uri] names, sorted. A change to that file (an edit
+    of its buffer, a save, a change on disk) may change what they report, so a
+    caller marks them for a new check. A document that was never analysed
+    reads nothing and is never listed; [uri] itself is left out. *)
 
 val analysis : t -> uri:string -> analysis option
 (** The analysis stored for [uri], without doing any work. *)

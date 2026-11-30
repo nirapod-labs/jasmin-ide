@@ -452,7 +452,8 @@ let test_the_adapter_admits_what_the_engine_admits () =
 
 let test_exception_becomes_an_internal_diagnostic () =
   let raised = ref 0 in
-  let check_raises ~context:_ ~arch:_ ~call_conv:_ ~file:_ ~text:_ ~idirs:_ =
+  let check_raises ~read:_ ~context:_ ~arch:_ ~call_conv:_ ~file:_ ~text:_
+      ~idirs:_ =
     incr raised;
     raise (Failure "the checker broke")
   in
@@ -487,7 +488,8 @@ let test_exception_becomes_an_internal_diagnostic () =
   check "internal: the checker ran twice" (!raised = 2)
 
 let test_a_failing_check_does_not_break_the_store () =
-  let check_raises ~context:_ ~arch:_ ~call_conv:_ ~file:_ ~text:_ ~idirs:_ =
+  let check_raises ~read:_ ~context:_ ~arch:_ ~call_conv:_ ~file:_ ~text:_
+      ~idirs:_ =
     raise Stack_overflow
   in
   let engine = Jide_engine.Engine.create ~check:check_raises () in
@@ -526,7 +528,8 @@ let test_settings () =
 
 let test_the_settings_reach_the_checker () =
   let seen = ref [] in
-  let check_captures ~context:_ ~arch:_ ~call_conv:_ ~file:_ ~text:_ ~idirs =
+  let check_captures ~read:_ ~context:_ ~arch:_ ~call_conv:_ ~file:_ ~text:_
+      ~idirs =
     seen := idirs;
     {
       Jide_jasmin.Adapter.diagnostics = [];
@@ -548,7 +551,8 @@ let test_the_settings_reach_the_checker () =
    the include paths it was given into its diagnostic, so a stale analysis is
    visible in the message. *)
 let test_a_settings_change_forgets_the_analysis () =
-  let check_reports ~context:_ ~arch:_ ~call_conv:_ ~file:_ ~text:_ ~idirs =
+  let check_reports ~read:_ ~context:_ ~arch:_ ~call_conv:_ ~file:_ ~text:_
+      ~idirs =
     let message =
       match idirs with
       | [] -> "no include path"
@@ -599,7 +603,8 @@ let test_an_exception_in_the_context_stage_is_internal () =
   let context_raises ~entries:_ ~idirs:_ ~read:_ _ =
     raise (Failure "the context stage broke")
   in
-  let check_is_fine ~context:_ ~arch:_ ~call_conv:_ ~file:_ ~text:_ ~idirs:_ =
+  let check_is_fine ~read:_ ~context:_ ~arch:_ ~call_conv:_ ~file:_ ~text:_
+      ~idirs:_ =
     {
       Jide_jasmin.Adapter.diagnostics = [];
       warnings = [];
@@ -656,8 +661,8 @@ let test_an_exception_in_the_context_stage_is_internal () =
    number and not an inference. Its result is empty, so the assertions below
    are about the index and the resolver, which are built from the text and do
    not read the checker's output. *)
-let counting_check counter ~context:_ ~arch:_ ~call_conv:_ ~file:_ ~text:_
-    ~idirs:_ =
+let counting_check counter ~read:_ ~context:_ ~arch:_ ~call_conv:_ ~file:_
+    ~text:_ ~idirs:_ =
   incr counter;
   {
     Jide_jasmin.Adapter.diagnostics = [];
@@ -1182,8 +1187,8 @@ let required_diagnostic =
     (Jide_lang.Span.make ~start_byte:8 ~end_byte:18)
     "unknown variable: `MLKEM_NOPE'"
 
-let check_reports_required_in file ~context:_ ~arch:_ ~call_conv:_ ~file:_
-    ~text:_ ~idirs:_ =
+let check_reports_required_in file ~read:_ ~context:_ ~arch:_ ~call_conv:_
+    ~file:_ ~text:_ ~idirs:_ =
   {
     Jide_jasmin.Adapter.diagnostics = [];
     warnings = [];
@@ -1251,7 +1256,148 @@ let test_a_required_file_keeps_its_own_uri () =
       | _ -> check "required: the open file is named" false)
   | None -> check "required: the open file is named" false
 
+(* A file a document requires is read the way the navigation reads it: from
+   the editor's buffer when the file is open, and from the disk otherwise.
+   The check used to read the disk only, so an unsaved edit of the library did
+   not reach the diagnostics of the entry. *)
+let lib_with name =
+  Printf.sprintf "inline fn %s() -> reg u32 { reg u32 r; r = 0; return r; }\n"
+    name
+
+let entry_calling_f =
+  "require \"lib.jinc\"\n\
+   export fn main() -> reg u32 {\n\
+  \  reg u32 r;\n\
+  \  r = f();\n\
+  \  return r;\n\
+   }\n"
+
+let with_entry_and_lib body =
+  with_temp_dir (fun directory ->
+      let entry = Filename.concat directory "entry.jazz" in
+      let lib = Filename.concat directory "lib.jinc" in
+      write_file entry entry_calling_f;
+      write_file lib (lib_with "f");
+      body (Engine.create ()) ~entry:(uri_of_path entry) ~lib:(uri_of_path lib)
+        ~lib_path:lib)
+
+let test_the_check_reads_an_open_buffer () =
+  with_entry_and_lib (fun engine ~entry ~lib ~lib_path:_ ->
+      open_text engine ~uri:entry ~version:1 entry_calling_f;
+      check_int "disk only: no diagnostic" 0
+        (List.length (diagnostics_of engine ~uri:entry));
+      let engine = Engine.create () in
+      open_text engine ~uri:entry ~version:1 entry_calling_f;
+      open_text engine ~uri:lib ~version:1 (lib_with "g");
+      check_bool "buffer: the unsaved rename reaches the entry"
+        (diagnostics_of engine ~uri:entry <> []))
+
+let test_a_changed_buffer_makes_the_analysis_stale () =
+  with_entry_and_lib (fun engine ~entry ~lib ~lib_path:_ ->
+      open_text engine ~uri:entry ~version:1 entry_calling_f;
+      open_text engine ~uri:lib ~version:1 (lib_with "f");
+      check_int "before: no diagnostic" 0
+        (List.length (diagnostics_of engine ~uri:entry));
+      let count = Engine.analysis_count engine in
+      ignore (Engine.check engine ~uri:entry);
+      check_int "unchanged: the analysis is reused" count
+        (Engine.analysis_count engine);
+      Engine.change_document engine ~uri:lib ~version:2 ~text:(lib_with "g");
+      check_bool "change: the entry is checked again"
+        (diagnostics_of engine ~uri:entry <> []);
+      check_int "change: one more analysis" (count + 1)
+        (Engine.analysis_count engine);
+      Engine.change_document engine ~uri:lib ~version:3 ~text:(lib_with "f");
+      check_int "change back: the diagnostic is gone" 0
+        (List.length (diagnostics_of engine ~uri:entry)))
+
+let test_a_changed_file_makes_the_analysis_stale () =
+  with_entry_and_lib (fun engine ~entry ~lib:_ ~lib_path ->
+      open_text engine ~uri:entry ~version:1 entry_calling_f;
+      check_int "before: no diagnostic" 0
+        (List.length (diagnostics_of engine ~uri:entry));
+      write_file lib_path (lib_with "g");
+      check_bool "disk: the entry is checked again"
+        (diagnostics_of engine ~uri:entry <> []);
+      Sys.remove lib_path;
+      check_bool "disk: a file that went is read as missing"
+        (diagnostics_of engine ~uri:entry <> []))
+
+let test_the_analysis_lists_what_it_read () =
+  with_entry_and_lib (fun engine ~entry ~lib:_ ~lib_path ->
+      open_text engine ~uri:entry ~version:1 entry_calling_f;
+      match Engine.check engine ~uri:entry with
+      | None -> fail "no analysis"
+      | Some analysis ->
+          check_bool "reads: the required file is listed"
+            (List.exists
+               (fun (path, digest) ->
+                 String.equal path lib_path && digest <> None)
+               analysis.Engine.reads))
+
+let test_dependents_are_the_documents_that_read_the_file () =
+  with_entry_and_lib (fun engine ~entry ~lib ~lib_path:_ ->
+      let other = uri_of "unrelated" in
+      open_text engine ~uri:entry ~version:1 entry_calling_f;
+      open_text engine ~uri:lib ~version:1 (lib_with "f");
+      open_text engine ~uri:other ~version:1 valid;
+      check_int "unchecked: nothing was read yet" 0
+        (List.length (Engine.dependents engine ~uri:lib));
+      List.iter
+        (fun uri -> ignore (Engine.check engine ~uri))
+        [ entry; lib; other ];
+      check_bool "the entry depends on the library"
+        (Engine.dependents engine ~uri:lib = [ entry ]);
+      check_int "the library is not a dependent of the entry" 0
+        (List.length (Engine.dependents engine ~uri:entry));
+      check_int "the unrelated document is not listed" 0
+        (List.length (Engine.dependents engine ~uri:other));
+      Engine.close_document engine ~uri:entry;
+      check_int "a closed document is not listed" 0
+        (List.length (Engine.dependents engine ~uri:lib)))
+
+(* The engine reads a project file once per directory, so it sees a change to
+   one only when told. *)
+let test_reloading_projects_reads_the_file_again () =
+  with_temp_dir (fun directory ->
+      let folder name =
+        let path = Filename.concat directory name in
+        Sys.mkdir path 0o700;
+        path
+      in
+      let app = folder "app" and lib = folder "lib" in
+      ignore (folder "empty");
+      write_file (Filename.concat lib "x.jinc") "param int N = 1;\n";
+      let project = Filename.concat app "jasmin.json" in
+      let source = Filename.concat app "a.jazz" in
+      let text = "from LIB require \"x.jinc\"\n" ^ valid in
+      write_file project {|{ "dependencies": { "LIB": "../lib" } }|};
+      write_file source text;
+      let engine = Engine.create () in
+      let uri = uri_of_path source in
+      open_text engine ~uri ~version:1 text;
+      let errors () =
+        match Engine.check engine ~uri with
+        | Some analysis -> List.length analysis.Engine.diagnostics
+        | None -> -1
+      in
+      check_bool "the project binds the library" (errors () = 0);
+      write_file project {|{ "dependencies": { "LIB": "../empty" } }|};
+      check_bool "cached: the old project still stands" (errors () = 0);
+      Engine.reload_projects engine;
+      check_bool "reloaded: the new project applies" (errors () > 0))
+
 let () =
+  test "the check reads an open buffer" test_the_check_reads_an_open_buffer;
+  test "a changed buffer makes the analysis stale"
+    test_a_changed_buffer_makes_the_analysis_stale;
+  test "a changed file makes the analysis stale"
+    test_a_changed_file_makes_the_analysis_stale;
+  test "the analysis lists what it read" test_the_analysis_lists_what_it_read;
+  test "dependents are the documents that read the file"
+    test_dependents_are_the_documents_that_read_the_file;
+  test "reloading projects reads the file again"
+    test_reloading_projects_reads_the_file_again;
   test "change without open is ignored" test_change_without_open_is_ignored;
   test "change after close is ignored" test_change_after_close_is_ignored;
   test "open then change updates the document"

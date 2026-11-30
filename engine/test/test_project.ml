@@ -479,7 +479,8 @@ let test_intrinsics () =
 
 let captured () =
   let seen = ref [] in
-  let check_captures ~context:_ ~arch ~call_conv:_ ~file ~text:_ ~idirs =
+  let check_captures ~read:_ ~context:_ ~arch ~call_conv:_ ~file ~text:_ ~idirs
+      =
     seen := (Filename.basename file, (name_of_arch arch, idirs)) :: !seen;
     {
       Jide_jasmin.Adapter.diagnostics = [];
