@@ -106,7 +106,13 @@ async function startServer(
   const clientOptions: LanguageClientOptions = {
     documentSelector: [{language: languageId}],
     outputChannel: output,
-    synchronize: {configurationSection},
+    // The server reads a project file once per directory and a required file
+    // when it checks a document, so it needs to hear when either changes on
+    // disk: the client sends those events for the files this pattern names.
+    synchronize: {
+      configurationSection,
+      fileEvents: vscode.workspace.createFileSystemWatcher("**/{jasmin.json,*.jazz,*.jinc}")
+    },
     // The plan carries the same three options, built from the same settings;
     // the client sends the mapping the settings module owns, because that is
     // the one the settings tests cover.

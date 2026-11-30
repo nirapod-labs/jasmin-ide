@@ -223,6 +223,50 @@ let mark_stale t ~uri =
       Debounce.mark t.debounce ~uri
         ~deadline:(t.now () +. (float_of_int t.delay /. 1000.))
 
+(* A change to one file can change what another says: a document that
+   requires it was checked against the old text. The engine knows which open
+   documents read the file in their last analysis, so each of them waits for a
+   new check, and its diagnostics are published again once the wait ends. *)
+let mark_dependents t ~uri =
+  List.iter
+    (fun dependent -> mark_stale t ~uri:dependent)
+    (Jide_engine.Engine.dependents t.engine ~uri)
+
+let mark_all t =
+  List.iter
+    (fun document -> mark_stale t ~uri:(Jide_engine.Document.uri document))
+    (Jide_engine.Engine.documents t.engine)
+
+let basename_of_uri uri =
+  Option.map Filename.basename
+    (Jide_lang.Uri.path (Jide_lang.Uri.of_string uri))
+
+let is_project_file uri =
+  match basename_of_uri uri with
+  | Some name -> String.equal name Jide_engine.Project.file_name
+  | None -> false
+
+let is_source_file uri =
+  match basename_of_uri uri with
+  | Some name ->
+      Filename.check_suffix name ".jazz" || Filename.check_suffix name ".jinc"
+  | None -> false
+
+(* A file changed outside the buffers the client holds, or was saved. A project
+   file is read once per directory, so a change to one drops every project
+   read and every analysis, and each open document is checked again. A source
+   file changes what the documents that read it say; a file that appeared or
+   went may also change the entries a context is worked out from, and then
+   every document is checked again. Any other file is none of the engine's
+   business. *)
+let file_changed t ~uri ~entries_changed =
+  if is_project_file uri then (
+    Jide_engine.Engine.reload_projects t.engine;
+    mark_all t)
+  else if is_source_file uri then (
+    Jide_engine.Engine.file_changed t.engine ~entries_changed;
+    if entries_changed then mark_all t else mark_dependents t ~uri)
+
 let publish t ~uri ~version ~lines ~diagnostics =
   match t.analysis with
   | None -> []
@@ -389,6 +433,7 @@ let dispatch_notification t ~parameters
       Jide_engine.Engine.open_document t.engine ~uri ~version:doc.version
         ~text:doc.text;
       mark_stale t ~uri;
+      mark_dependents t ~uri;
       []
   | Lsp.Client_notification.TextDocumentDidChange params ->
       let doc = params.textDocument in
@@ -406,13 +451,17 @@ let dispatch_notification t ~parameters
               | Some _ ->
                   Jide_engine.Engine.change_document t.engine ~uri
                     ~version:doc.version ~text:change.text;
-                  mark_stale t ~uri)));
+                  mark_stale t ~uri;
+                  mark_dependents t ~uri)));
       []
   | Lsp.Client_notification.TextDocumentDidClose params -> (
       let uri = normalize_uri (Lsp.Uri.to_string params.textDocument.uri) in
       let closed = Jide_engine.Engine.document t.engine ~uri in
       Jide_engine.Engine.close_document t.engine ~uri;
       Debounce.clear t.debounce ~uri;
+      (* The file reads from the disk again, which may not be the buffer's
+         text, so the documents that read it are checked again. *)
+      mark_dependents t ~uri;
       (* The files this document's analysis published for are cleared with it:
          a closed document leaves no diagnostic behind, of its own or of a
          file it required. *)
@@ -446,9 +495,25 @@ let dispatch_notification t ~parameters
   | Lsp.Client_notification.ChangeConfiguration _ ->
       apply_settings t parameters;
       []
-  | Lsp.Client_notification.DidSaveTextDocument _
-  | Lsp.Client_notification.SetTrace _ ->
+  | Lsp.Client_notification.DidSaveTextDocument params ->
+      let uri = normalize_uri (Lsp.Uri.to_string params.textDocument.uri) in
+      file_changed t ~uri ~entries_changed:false;
       []
+  | Lsp.Client_notification.DidChangeWatchedFiles params ->
+      List.iter
+        (fun (event : Lsp.Types.FileEvent.t) ->
+          let uri = normalize_uri (Lsp.Uri.to_string event.uri) in
+          let entries_changed =
+            match event.type_ with
+            | Lsp.Types.FileChangeType.Created
+            | Lsp.Types.FileChangeType.Deleted ->
+                true
+            | Lsp.Types.FileChangeType.Changed -> false
+          in
+          file_changed t ~uri ~entries_changed)
+        params.changes;
+      []
+  | Lsp.Client_notification.SetTrace _ -> []
   | Lsp.Client_notification.UnknownNotification { method_; _ } ->
       t.log ("unknown notification: " ^ method_);
       []
