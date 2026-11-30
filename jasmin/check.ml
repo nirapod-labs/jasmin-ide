@@ -51,6 +51,17 @@ let name_of_declaration = function
 let qualified prefix name =
   if String.equal prefix "" then name else prefix ^ "::" ^ name
 
+(** The namespaces of a qualified prefix, outermost first. *)
+let segments prefix =
+  let rec from start at =
+    if at + 1 >= String.length prefix then
+      [ String.sub prefix start (String.length prefix - start) ]
+    else if prefix.[at] = ':' && prefix.[at + 1] = ':' then
+      String.sub prefix start (at - start) :: from (at + 2) (at + 2)
+    else from start (at + 1)
+  in
+  from 0 0
+
 (** The same name, for a declaration. *)
 let qualify_declaration prefix = function
   | Function name -> Function (qualified prefix name)
@@ -374,6 +385,21 @@ module Make (A : Arch_full.Arch) = struct
     | _program -> None
     | exception exn -> Some (Error.of_exn exn)
 
+  type opened = {
+    path : string list;  (** the namespaces, outermost first *)
+    before : Syntax.pitem Location.located;
+        (** the namespace item that reached the document, cut after its
+            [require] and with its own requires spliced *)
+    outside : environment;  (** the environment before that item *)
+    mutable typed : Syntax.pitem Location.located list;
+        (** the document's items that typed, spliced, in order *)
+  }
+  (** The compiler types a document required inside [namespace A { ... }]
+      while [A] is open, so the names [A] declared before the [require] are
+      in scope. The library cannot hold a namespace open between two items,
+      so each item of the document is typed inside a copy of [before], after
+      the items that typed before it. *)
+
   type loop = {
     file : string;
         (** The one spelling every comparison uses: [normalise_path] of the
@@ -429,6 +455,14 @@ module Make (A : Arch_full.Arch) = struct
             file it has to reach, then the ones below it, the document last.
             Empty for the document and for a file a require pulled in on its
             own, which are typed whole. *)
+    inside : string option ref;
+        (** The namespace the context chain reaches the document in, once it
+            has. A [require] of the document inside [namespace A { ... }]
+            means the compiler types the document inside [A], with the names
+            [A] declared before the [require]. *)
+    opened : opened option ref;
+        (** Set with [inside], when the namespace item that reached the
+            document is met. *)
     mutable reached : bool;
         (** True once the head of [awaiting] has been typed. The loop stops
             there: the file is checked in the environment the entry builds
@@ -626,6 +660,8 @@ module Make (A : Arch_full.Arch) = struct
                 required_diagnostics = ref [];
                 in_document = true;
                 awaiting = [];
+                inside = ref None;
+                opened = ref None;
                 reached = false;
                 kept = ref 0;
                 budget;
@@ -756,48 +792,162 @@ module Make (A : Arch_full.Arch) = struct
             loop.suppressions := suppression :: !(loop.suppressions))
           (suppression_of_dropped dropped))
       dropped;
-    List.iter
-      (fun item ->
-        if (not !(loop.stopped)) && not loop.reached then (
-          let snapshot = !(loop.environment) in
-          let item_span = span_of_item item in
-          if loop.place then loop.origin := item_span;
-          (* A diagnostic in an item recovery rewrote the syntax of is a
-             consequence of the broken text: the check drops every typing
-             diagnostic in a function that contains a recovered region, not
-             only the ones whose own span happens to overlap it. The item's
-             span decides, so a use just after the rewritten bytes is
-             covered too. *)
-          let in_recovered_item =
-            List.exists
-              (fun (span : Jide_lang.Span.t) ->
-                Jide_lang.Span.overlaps span item_span)
-              recovered
-          in
-          match Location.unloc item with
-          | Syntax.Prequire (from, names) ->
-              type_require loop ~chain ~from names
-          | Syntax.PNamespace (name, inner) -> (
-              (* The library types a namespace's items itself, and its own
-                 [tt_file] reads the disk. The namespace cannot be entered
-                 here, so its requires are routed before it is typed. *)
-              let rewritten, spliced =
-                expand_namespace loop ~chain ~file:loop.file
-                  ~prefix:(Location.unloc name) inner
+    match !(loop.opened) with
+    | Some opened when loop.place ->
+        type_inside loop ~chain ~recovered opened items
+    | _ ->
+        List.iter
+          (fun item ->
+            if (not !(loop.stopped)) && not loop.reached then (
+              let snapshot = !(loop.environment) in
+              let item_span = span_of_item item in
+              if loop.place then loop.origin := item_span;
+              (* A diagnostic in an item recovery rewrote the syntax of is a
+                 consequence of the broken text: the check drops every typing
+                 diagnostic in a function that contains a recovered region, not
+                 only the ones whose own span happens to overlap it. The item's
+                 span decides, so a use just after the rewritten bytes is
+                 covered too. *)
+              let in_recovered_item =
+                List.exists
+                  (fun (span : Jide_lang.Span.t) ->
+                    Jide_lang.Span.overlaps span item_span)
+                  recovered
               in
-              let item =
-                Location.mk_loc (Location.loc item)
-                  (Syntax.PNamespace (name, rewritten))
+              match Location.unloc item with
+              | Syntax.Prequire (from, names) ->
+                  type_require loop ~chain ~from names
+              | Syntax.PNamespace (name, inner) -> (
+                  (* The library types a namespace's items itself, and its own
+                     [tt_file] reads the disk. The namespace cannot be entered
+                     here, so its requires are routed before it is typed. *)
+                  let rewritten, spliced =
+                    expand_namespace loop ~chain ~file:loop.file
+                      ~prefix:(Location.unloc name) inner
+                  in
+                  let item =
+                    Location.mk_loc (Location.loc item)
+                      (Syntax.PNamespace (name, rewritten))
+                  in
+                  match !(loop.inside) with
+                  | Some prefix when not loop.in_document ->
+                      loop.opened :=
+                        Some
+                          {
+                            path = segments prefix;
+                            before = item;
+                            outside = snapshot;
+                            typed = [];
+                          };
+                      ignore
+                        (type_ordinary loop ~in_recovered_item snapshot item);
+                      loop.reached <- true
+                  | _ -> (
+                      match
+                        type_ordinary loop ~in_recovered_item snapshot item
+                      with
+                      | None -> ()
+                      | Some error ->
+                          (* The namespace failed, and the failure names a file
+                             one of its requires read: that file is the one that
+                             did not type, and the item that asked for it has to
+                             say so. *)
+                          report_spliced_failure loop spliced error))
+              | _ ->
+                  ignore (type_ordinary loop ~in_recovered_item snapshot item)))
+          items
+
+  (** The items of a document whose context opened [opened]. Each item's
+      requires are spliced as a namespace splices them, and the items go
+      inside a copy of [opened.before], typed from [opened.outside]. All of
+      them are typed at once first. When that fails, they are typed one at a
+      time, each after the items that typed before it, so a failure belongs
+      to the item that was added. *)
+  and type_inside loop ~chain ~recovered (opened : opened) items =
+    let prefix = String.concat "::" opened.path in
+    let expanded =
+      List.map
+        (fun item ->
+          (item, expand_namespace loop ~chain ~file:loop.file ~prefix [ item ]))
+        items
+    in
+    let rec into path (outer : Syntax.pitem Location.located) added =
+      match (path, Location.unloc outer) with
+      | [ _ ], Syntax.PNamespace (name, inner) ->
+          Location.mk_loc (Location.loc outer)
+            (Syntax.PNamespace (name, inner @ added))
+      | _ :: rest, Syntax.PNamespace (name, inner) -> (
+          match List.rev inner with
+          | last :: earlier ->
+              Location.mk_loc (Location.loc outer)
+                (Syntax.PNamespace
+                   (name, List.rev_append earlier [ into rest last added ]))
+          | [] -> outer)
+      | _ -> outer
+    in
+    (* The item inside the namespaces it is typed in, so its facts are read
+       under the names the compiler gave its declarations. *)
+    let within item =
+      List.fold_right
+        (fun name inner ->
+          Location.mk_loc (Location.loc item)
+            (Syntax.PNamespace
+               (Location.mk_loc (Location.loc item) name, [ inner ])))
+        opened.path item
+    in
+    let accept next owned =
+      let decls = Pretyping.Env.decls next in
+      let grown =
+        List.length decls
+        - List.length (Pretyping.Env.decls !(loop.environment))
+      in
+      let fresh = List.filteri (fun index _ -> index < grown) decls in
+      List.iter
+        (fun item ->
+          match
+            Collect.of_item ~file:loop.file ~env:next ~item:(within item)
+              ~decls:fresh
+          with
+          | collected -> loop.facts := Facts.merge !(loop.facts) collected
+          | exception exn ->
+              let error = Error.of_exn exn in
+              if Error.belongs_to ~file:loop.file error then
+                keep loop ~in_recovered_item:false error)
+        owned;
+      loop.environment := next
+    in
+    let all = List.concat_map (fun (_, (items, _)) -> items) expanded in
+    match type_item opened.outside (into opened.path opened.before all) with
+    | Ok next -> accept next items
+    | Error _ ->
+        List.iter
+          (fun (item, (items, spliced)) ->
+            if not !(loop.stopped) then (
+              let item_span = span_of_item item in
+              loop.origin := item_span;
+              let in_recovered_item =
+                List.exists
+                  (fun (span : Jide_lang.Span.t) ->
+                    Jide_lang.Span.overlaps span item_span)
+                  recovered
               in
-              match type_ordinary loop ~in_recovered_item snapshot item with
-              | None -> ()
-              | Some error ->
-                  (* The namespace failed, and the failure names a file one
-                     of its requires read: that file is the one that did not
-                     type, and the item that asked for it has to say so. *)
-                  report_spliced_failure loop spliced error)
-          | _ -> ignore (type_ordinary loop ~in_recovered_item snapshot item)))
-      items
+              match
+                type_item opened.outside
+                  (into opened.path opened.before (opened.typed @ items))
+              with
+              | Ok next ->
+                  accept next [ item ];
+                  opened.typed <- opened.typed @ items
+              | Error exn ->
+                  let error = Error.of_exn exn in
+                  keep loop ~in_recovered_item error;
+                  List.iter
+                    (fun declaration ->
+                      loop.suppressions :=
+                        Name declaration :: !(loop.suppressions))
+                    (declarations_of_item item);
+                  report_spliced_failure loop spliced error))
+          expanded
 
   (** One item typed with the environment kept and restored around it. The
       failure is returned as well as kept, because a caller that knows what
@@ -944,43 +1094,49 @@ module Make (A : Arch_full.Arch) = struct
   and expand_namespace loop ~(chain : string list) ~(file : string)
       ~(prefix : string) (items : Syntax.pitem Location.located list) :
       Syntax.pitem Location.located list * spliced list =
-    let expanded =
-      List.map
-        (fun (item : Syntax.pitem Location.located) ->
-          match Location.unloc item with
-          | Syntax.Prequire (from, names) -> (
-              match include_directory ~idirs:loop.idirs from with
-              | Error name ->
-                  (* One name for the item, not one per file it lists: the
-                     compiler refuses the item at the name and reads nothing
-                     for it, so the file it names is not read beside the
-                     document in the name's place. *)
-                  note loop (unknown_name loop ~file name);
-                  forget_names loop prefix;
-                  ([], [])
-              | Ok from ->
-                  let expanded =
-                    List.map
-                      (fun (name : string Location.located) ->
-                        expand_required loop ~chain ~file ~prefix ~from
-                          ~at:(span_of_item item) (Location.unloc name))
-                      names
-                  in
-                  (List.concat_map fst expanded, List.concat_map snd expanded))
-          | Syntax.PNamespace (name, inner) ->
-              let rewritten, spliced =
-                expand_namespace loop ~chain ~file
-                  ~prefix:(qualified prefix (Location.unloc name))
-                  inner
+    (* In the context chain, the items after the [require] of the document
+       are not typed: the entry stops there. *)
+    let rec take = function
+      | [] -> []
+      | _ when (not loop.in_document) && !(loop.inside) <> None -> []
+      | item :: rest ->
+          let first = expand_item item in
+          first :: take rest
+    and expand_item (item : Syntax.pitem Location.located) =
+      match Location.unloc item with
+      | Syntax.Prequire (from, names) -> (
+          match include_directory ~idirs:loop.idirs from with
+          | Error name ->
+              (* One name for the item, not one per file it lists: the
+                 compiler refuses the item at the name and reads nothing
+                 for it, so the file it names is not read beside the
+                 document in the name's place. *)
+              note loop (unknown_name loop ~file name);
+              forget_names loop prefix;
+              ([], [])
+          | Ok from ->
+              let expanded =
+                List.map
+                  (fun (name : string Location.located) ->
+                    expand_required loop ~chain ~file ~prefix ~from
+                      ~at:(span_of_item item) (Location.unloc name))
+                  names
               in
-              ( [
-                  Location.mk_loc (Location.loc item)
-                    (Syntax.PNamespace (name, rewritten));
-                ],
-                spliced )
-          | _ -> ([ item ], []))
-        items
+              (List.concat_map fst expanded, List.concat_map snd expanded))
+      | Syntax.PNamespace (name, inner) ->
+          let rewritten, spliced =
+            expand_namespace loop ~chain ~file
+              ~prefix:(qualified prefix (Location.unloc name))
+              inner
+          in
+          ( [
+              Location.mk_loc (Location.loc item)
+                (Syntax.PNamespace (name, rewritten));
+            ],
+            spliced )
+      | _ -> ([ item ], [])
     in
+    let expanded = take items in
     (List.concat_map fst expanded, List.concat_map snd expanded)
 
   (** One required file of a namespace, read through the lookup and expanded
@@ -1022,12 +1178,12 @@ module Make (A : Arch_full.Arch) = struct
       match List.rev chain with
       | document :: _ -> String.equal document path
       | [] -> false
-    then
+    then (
       (* The context chain reaches the document inside a namespace. The
-         document is not a file this namespace requires of itself: it is the
-         file the caller types afterwards, on its own items, so nothing is
-         spliced here and nothing is reported. *)
-      ([], [])
+         caller types the document afterwards, inside this namespace, so
+         nothing is spliced here and nothing is reported. *)
+      loop.inside := Some prefix;
+      ([], []))
     else if List.mem path chain then (
       (* The file is on the chain that reached it, but this namespace has not
          loaded it: it is being read inside a namespace it opened itself, so
