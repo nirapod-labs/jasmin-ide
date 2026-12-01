@@ -565,8 +565,9 @@ let test_hover_prefers_the_typed_facts () =
   let indexed =
     Jide_engine.Locate.hover_at without_facts ~file:entry_file ~byte:call_byte
   in
-  check "facts: the compiler's signature wins where it has one"
-    (String.equal (hover_text checked) "```jasmin\nfn lib_f(u32) -> u32\n```");
+  check "facts: a check that says nothing new leaves the written header"
+    (String.equal (hover_text checked)
+       "```jasmin\nfn lib_f(reg u32 a) -> reg u32\n```");
   check "facts: the index's own rendering when there are none"
     (String.equal (hover_text indexed)
        "```jasmin\nfn lib_f(reg u32 a) -> reg u32\n```");
@@ -1196,8 +1197,172 @@ let test_the_outline_carries_both_ranges () =
    and not listed here is the one thing this arrangement cannot see; it is
    added to and read from in one place for that reason. *)
 
+(* The header of a hover is the written declaration, with or without the
+   compiler's facts: what a check adds goes below it, and only when it says
+   something the written form does not. *)
+let test_the_header_is_stable () =
+  let facts = checked_facts ~file:names_file names in
+  let without = single names_file names in
+  let with_facts =
+    project ~facts:[ (names_file, facts) ] ~files:[] names_file names
+  in
+  let hover locate ~within ~name =
+    hover_text
+      (Jide_engine.Locate.hover_at locate ~file:names_file
+         ~byte:(at names ~within ~name))
+  in
+  let both ~within ~name =
+    (hover without ~within ~name, hover with_facts ~within ~name)
+  in
+  let before, after = both ~within:"x = double(a);" ~name:"double" in
+  check "stable: a function keeps names and storage after a check"
+    (String.equal before "```jasmin\nfn double(reg u32 a) -> reg u32\n```"
+    && String.equal after before);
+  let before, after = both ~within:"result = a + a;" ~name:"result" in
+  check "stable: a local is the same with and without facts"
+    (String.equal before "```jasmin\nreg u32 result\n```"
+    && String.equal after before);
+  let before, after = both ~within:"x = box::put(a);" ~name:"put" in
+  check "stable: without facts, the written declaration"
+    (String.equal before "```jasmin\nfn put(reg u64 v) -> reg u64\n```");
+  check "stable: with facts, the same header and the qualified signature below"
+    (String.equal after
+       "```jasmin\n\
+        fn put(reg u64 v) -> reg u64\n\
+        // typed: fn box::put(u64) -> u64\n\
+        ```");
+  let aliased =
+    "type word = u32[4];\n\
+     fn f() -> reg u32 {\n\
+    \  stack word w;\n\
+    \  reg u32 x;\n\
+    \  x = 1;\n\
+    \  w[0] = x;\n\
+    \  x = w[0];\n\
+    \  return x;\n\
+     }\n"
+  in
+  let aliased_file = "/work/alias.jazz" in
+  let byte = at aliased ~within:"stack word w;" ~name:"w;" in
+  let hover_of locate =
+    hover_text (Jide_engine.Locate.hover_at locate ~file:aliased_file ~byte)
+  in
+  let plain = hover_of (single aliased_file aliased) in
+  let checked =
+    hover_of
+      (project
+         ~facts:[ (aliased_file, checked_facts ~file:aliased_file aliased) ]
+         ~files:[] aliased_file aliased)
+  in
+  check "stable: an alias spelt out is an addition below the written line"
+    (String.equal plain "```jasmin\nstack word w\n```"
+    && String.equal checked
+         "```jasmin\nstack word w\n// typed: stack u32[4] w\n```")
+
+(* A documentation comment is shown under the declaration, wherever the
+   declaration is: in the file being read or in one it requires. *)
+let test_hover_shows_the_documentation () =
+  let library =
+    "/* Adds one.\n\
+    \   Second line. */\n\
+     #[returnaddress=stack]\n\
+     fn lib_f(reg u32 a) -> reg u32 {\n\
+    \  reg u32 tmp; // the sum\n\
+    \  tmp = a;\n\
+    \  return tmp;\n\
+     }\n"
+  in
+  let entry =
+    "// The entry point.\n\
+     require \"lib.jinc\"\n\n\
+     fn main(reg u32 a) -> reg u32 {\n\
+    \  reg u32 x;\n\
+    \  x = lib_f(a);\n\
+    \  return x;\n\
+     }\n"
+  in
+  let locate =
+    project
+      ~files:[ (Filename.basename library_file, library) ]
+      entry_file entry
+  in
+  let call =
+    Jide_engine.Locate.hover_at locate ~file:entry_file
+      ~byte:(at entry ~within:"x = lib_f(a);" ~name:"lib_f")
+  in
+  check "doc: hover on a use shows the comment above a required function"
+    (String.equal (hover_text call)
+       "```jasmin\n\
+        fn lib_f(reg u32 a) -> reg u32\n\
+        #[returnaddress=\"stack\"]\n\
+        ```\n\n\
+        Adds one.\n\
+        Second line.");
+  let declaration =
+    Jide_engine.Locate.hover_at locate ~file:library_file
+      ~byte:(at library ~within:"fn lib_f" ~name:"lib_f")
+  in
+  check "doc: hover on the declaration shows it too"
+    (String.equal (hover_text declaration) (hover_text call));
+  let local =
+    Jide_engine.Locate.hover_at locate ~file:library_file
+      ~byte:(at library ~within:"tmp = a;" ~name:"tmp")
+  in
+  check "doc: a trailing comment documents a local"
+    (String.equal (hover_text local) "```jasmin\nreg u32 tmp\n```\n\nthe sum");
+  let main =
+    Jide_engine.Locate.hover_at locate ~file:entry_file
+      ~byte:(at entry ~within:"fn main" ~name:"main")
+  in
+  check "doc: a comment above a require does not reach the function below it"
+    (String.equal (hover_text main)
+       "```jasmin\nfn main(reg u32 a) -> reg u32\n```")
+
+let test_hover_on_an_intrinsic_shows_its_signature () =
+  let text =
+    "export fn f(reg u256 a, reg u256 b) -> reg u256 {\n\
+    \  reg u256 r;\n\
+    \  r = #VPADD_8u32(a, b);\n\
+    \  return r;\n\
+     }\n"
+  in
+  let file = "/work/prim2.jazz" in
+  let locate = single file text in
+  let arch = Option.get (Jide_jasmin.Adapter.arch_of_string "x86-64") in
+  let byte = at text ~within:"#VPADD_8u32(a, b)" ~name:"VPADD_8u32" in
+  check "intrinsic: the compiler's signature when the architecture is known"
+    (String.equal
+       (hover_text (Jide_engine.Locate.hover_at ~arch locate ~file ~byte))
+       "```jasmin\n#VPADD_8u32(u256, u256) -> u256\n```");
+  check "intrinsic: the name alone when it is not"
+    (String.equal
+       (hover_text (Jide_engine.Locate.hover_at locate ~file ~byte))
+       "```jasmin\n#VPADD_8u32\na primitive\n```");
+  check "intrinsic: a name the table does not hold keeps the name"
+    (String.equal
+       (hover_text
+          (Jide_engine.Locate.hover_at ~arch
+             (single file
+                "export fn f(reg u32 a) -> reg u32 {\n\
+                \  a = #NOPE(a);\n\
+                \  return a;\n\
+                 }\n")
+             ~file
+             ~byte:
+               (at
+                  "export fn f(reg u32 a) -> reg u32 {\n\
+                  \  a = #NOPE(a);\n\
+                  \  return a;\n\
+                   }\n"
+                  ~within:"#NOPE" ~name:"NOPE")))
+       "```jasmin\n#NOPE\na primitive\n```")
+
 let tests =
   [
+    ("the hover header is stable", test_the_header_is_stable);
+    ("hover shows the documentation", test_hover_shows_the_documentation);
+    ( "hover on an intrinsic shows its signature",
+      test_hover_on_an_intrinsic_shows_its_signature );
     ("the definition of a function", test_definition_of_a_function);
     ("the definition of a type alias", test_definition_of_a_type_alias);
     ("the definition through a namespace", test_definition_through_a_namespace);

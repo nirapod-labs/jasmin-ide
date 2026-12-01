@@ -76,6 +76,35 @@ type declaration = {
           for a local, the group on the statement that declares it. Hover
           shows them, and a caller that shows a value validates it first,
           because the text is the user's. *)
+  bare : string option;
+      (** A function's signature with the storage and the parameter names
+          left out and one type per name, spelt as the compiler prints types:
+          [fn f(u32, u32) -> u32]. Hover compares it with the compiler's
+          signature to see whether the compiler knows anything the written
+          form does not. [None] for everything but a function. *)
+  doc : string option;
+      (** The comment that documents the declaration, with its markers and
+          decoration removed and its paragraphs kept. The rule, chosen from
+          how real libraries write them:
+
+          - A function, a top-level [param], a global, a type alias or a
+            namespace takes the comment {i above} it: one block comment
+            [/* ... */] that stops on the line above, or a run of [//]
+            comments that each stand alone on a line and whose last is on the
+            line above. Annotations between the comment and the item do not
+            break the link. A blank line does, so a section title or a
+            licence header followed by a blank line is not documentation, and
+            a comment that opens the file and names a licence or a copyright
+            ([SPDX-], [Copyright]) is refused even when no blank line
+            follows. When both a block and a [//] run sit above, the nearer
+            one is the documentation.
+          - A top-level [param] or global, a function's parameter and a local
+            variable take a [//] or one-line [/* */] comment {i after} the
+            declaration on the same line: after the name (parameters) or the
+            [;] (the others), with only spaces and one [,] between. A
+            top-level declaration prefers the comment above.
+
+          [None] when the declaration has none. *)
 }
 
 type item = {
