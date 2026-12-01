@@ -114,9 +114,15 @@ const librarySource = `fn twice(reg u32 value) -> reg u32 {
 
 // Both files type with the compiler (jasminc -until_cstexp exits 0), so a
 // rename refused for an error in them is a failure of the check.
-const projectSource = "[jasmin]\narch = x86-64\nentry = main.jazz\n";
+const projectSource = '// The server reads this file, and VS Code checks it against the schema.\n{ "entry": ["main.jazz"] }\n';
 
-await writeFile(join(workspace, "jasmin.project"), projectSource, "utf8");
+// A project file in a folder of its own, with a field the schema refuses.
+// The schema check opens it.
+const schemaCheckSource = '// A comment is allowed.\n{ "arch": "x86-64" }\n';
+
+await writeFile(join(workspace, "jasmin.json"), projectSource, "utf8");
+await mkdir(join(workspace, "schema-check"), {recursive: true});
+await writeFile(join(workspace, "schema-check", "jasmin.json"), schemaCheckSource, "utf8");
 await writeFile(join(workspace, "main.jazz"), entrySource, "utf8");
 await writeFile(join(workspace, "lib.jinc"), librarySource, "utf8");
 

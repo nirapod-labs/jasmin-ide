@@ -1,0 +1,62 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Jasmin project",
+  "description": "What the tree can't say about a Jasmin project. Every field is optional. The server infers the architecture of each entry and the folder of each `from NAME require` from the tree.",
+  "type": "object",
+  "allowComments": true,
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "jasmin": {
+      "type": "string",
+      "description": "The compiler versions the code needs. A bare version is a minimum, and comparisons separated by blanks make a range.",
+      "markdownDescription": "The compiler versions the code needs. A bare version is a minimum, and `>=2026.03 <2026.10` is a range.",
+      "pattern": "^\\s*(>=|<=|>|<|=)?[0-9]+(\\.[0-9]+)*\\S*(\\s+(>=|<=|>|<|=)?[0-9]+(\\.[0-9]+)*\\S*)*\\s*$",
+      "examples": [">=2026.09", ">=2026.03 <2026.10"]
+    },
+    "entry": {
+      "description": "The files you compile, as paths or patterns relative to this file. Without it every .jazz file is an entry.",
+      "markdownDescription": "The files you compile, as paths or patterns relative to this file. `*` and `?` match within one folder name, `**` matches any number of folders. Without it every `.jazz` file is an entry.",
+      "oneOf": [
+        { "$ref": "#/definitions/pattern" },
+        { "type": "array", "items": { "$ref": "#/definitions/pattern" } }
+      ],
+      "examples": [["units/*.jazz"], "src/main.jazz"]
+    },
+    "dependencies": {
+      "type": "object",
+      "description": "Where `from NAME require` finds NAME, for a folder the server can't find on its own.",
+      "markdownDescription": "Where `from NAME require` finds `NAME`, for a folder the server can't find on its own, like a library beside the project. A name that needs a different folder per architecture takes one folder per architecture.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "oneOf": [
+          { "$ref": "#/definitions/folder" },
+          {
+            "type": "object",
+            "description": "One folder per architecture. The entry's own architecture picks one.",
+            "minProperties": 1,
+            "propertyNames": {
+              "enum": ["x86-64", "arm-m4", "armv8a", "riscv"]
+            },
+            "additionalProperties": { "$ref": "#/definitions/folder" }
+          }
+        ]
+      }
+    }
+  },
+  "definitions": {
+    "pattern": {
+      "type": "string",
+      "minLength": 1
+    },
+    "folder": {
+      "type": "string",
+      "description": "A folder, relative to this file.",
+      "minLength": 1
+    }
+  }
+}

@@ -90,7 +90,9 @@ extension passes it on and drops anything else in the table.
 ```
 
 The server works out each entry's architecture and include paths from the
-source tree, and reads a `jasmin.json` at the project root for the rest.
+source tree, and reads a `jasmin.json` at the project root for the rest. The
+extension hands Zed's JSON language server a schema for that file, so it is
+checked as you type.
 
 ## Building the extension for a dev install
 

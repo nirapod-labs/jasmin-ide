@@ -55,6 +55,12 @@ needed. The universal package carries no server, so install it so that
 The delay reaches the server in its `initialize` request, so a new value
 applies after `Jasmin: Restart server`.
 
+The server works out each entry's architecture and include paths from the
+source tree. A `jasmin.json` at the project root covers the rest, and the
+extension checks it against a schema as you type. The
+[user guide](https://github.com/nirapod-labs/jasmin-ide/blob/main/docs/user-guide.md#projects)
+describes both.
+
 The protocol trace is captured while the Jasmin IDE output channel's log level
 is `Trace`, using the level selector at the right of the Output panel.
 `jasminIde.trace.server` chooses how much of it is written: `messages` or

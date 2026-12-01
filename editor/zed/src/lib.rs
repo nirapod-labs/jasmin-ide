@@ -118,6 +118,37 @@ impl zed::Extension for JasminExtension {
         ))))
     }
 
+    fn language_server_additional_workspace_configuration(
+        &mut self,
+        _language_server_id: &LanguageServerId,
+        target_language_server_id: &LanguageServerId,
+        _worktree: &Worktree,
+    ) -> zed::Result<Option<Value>> {
+        if target_language_server_id.as_ref() != JSON_SERVER_ID {
+            return Ok(None);
+        }
+        project_file_schema().map(Some)
+    }
+}
+
+/// The id of Zed's JSON language server, which checks `jasmin.json` against
+/// the schema this extension hands it.
+const JSON_SERVER_ID: &str = "json-language-server";
+
+/// The schema of `jasmin.json`. The VS Code extension ships the same file.
+const PROJECT_FILE_SCHEMA: &str = include_str!("../schemas/jasmin.schema.json");
+
+/// The JSON language server's settings that tie `jasmin.json` to its schema.
+fn project_file_schema() -> zed::Result<Value> {
+    let schema: Value = zed::serde_json::from_str(PROJECT_FILE_SCHEMA)
+        .map_err(|error| format!("the bundled `jasmin.json` schema is not JSON: {error}"))?;
+    Ok(zed::serde_json::json!({
+        "json": {
+            "schemas": [
+                { "fileMatch": ["jasmin.json"], "schema": schema }
+            ]
+        }
+    }))
 }
 
 /// The four places the server is taken from, in the order they are tried.
@@ -378,6 +409,14 @@ zed::register_extension!(JasminExtension);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_project_file_schema_is_handed_to_the_json_server() {
+        let settings = project_file_schema().expect("the schema parses");
+        let schemas = &settings["json"]["schemas"];
+        assert_eq!(schemas[0]["fileMatch"][0], "jasmin.json");
+        assert_eq!(schemas[0]["schema"]["title"], "Jasmin project");
+    }
 
     #[test]
     fn the_asset_name_carries_the_version_and_the_platform() {

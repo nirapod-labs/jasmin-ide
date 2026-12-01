@@ -44,6 +44,12 @@
         "configuration": "./language-configuration.json"
       }
     ],
+    "jsonValidation": [
+      {
+        "fileMatch": "jasmin.json",
+        "url": "./schemas/jasmin.schema.json"
+      }
+    ],
     "grammars": [
       {
         "language": "jasmin-crypto",
