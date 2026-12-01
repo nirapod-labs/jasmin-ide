@@ -91,3 +91,47 @@ let at ~(index : Index.t) ~(resolve : Resolve.t) ~(byte : int) =
           index.Index.occurrences
       in
       List.sort compare_highlight highlights
+
+(* The one edited region between the snapshot's text and the current text: the
+   bytes they share at the start and at the end. The region in the snapshot
+   runs from [prefix] to [before_length - suffix], and in the current text from
+   [prefix] to [now_length - suffix]. *)
+let edited_region ~before ~now =
+  let lb = String.length before and ln = String.length now in
+  let rec common_prefix i =
+    if i < lb && i < ln && before.[i] = now.[i] then common_prefix (i + 1)
+    else i
+  in
+  let prefix = common_prefix 0 in
+  let rec common_suffix i =
+    if
+      i < lb - prefix
+      && i < ln - prefix
+      && before.[lb - 1 - i] = now.[ln - 1 - i]
+    then common_suffix (i + 1)
+    else i
+  in
+  (prefix, common_suffix 0)
+
+let in_text ~(text : string) ~(index : Index.t) ~(resolve : Resolve.t)
+    ~(byte : int) =
+  let before = index.Index.text in
+  if String.equal before text then at ~index ~resolve ~byte
+  else
+    let lb = String.length before and ln = String.length text in
+    let prefix, suffix = edited_region ~before ~now:text in
+    let byte = max 0 (min byte ln) in
+    let in_snapshot =
+      if byte <= prefix then byte
+      else if byte >= ln - suffix then byte - (ln - lb)
+      else prefix
+    in
+    let delta = ln - lb in
+    List.filter_map
+      (fun (highlight : highlight) ->
+        let span = highlight.span in
+        if span.Jide_lang.Span.end_byte <= prefix then Some highlight
+        else if span.Jide_lang.Span.start_byte >= lb - suffix then
+          Some { highlight with span = Jide_lang.Span.shift span delta }
+        else None)
+      (at ~index ~resolve ~byte:in_snapshot)

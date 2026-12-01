@@ -12,6 +12,7 @@ type settings = {
 }
 
 type checker =
+  read:(string -> string option) ->
   context:string list ->
   arch:Jide_jasmin.Adapter.arch ->
   call_conv:Jide_jasmin.Adapter.call_conv ->
@@ -62,6 +63,11 @@ type analysis = {
   context : Context.t;
   diagnostics : Jide_lang.Diagnostic.t list;
   required : required list;
+  reads : (string * string option) list;
+      (* Every path the check, the context stage and the resolver asked the
+         reader for, each with a digest of what it answered ([None] for a path
+         with no text). The analysis holds only while all of them still read
+         the same. *)
 }
 
 type t = {
@@ -116,8 +122,9 @@ let default_settings =
     idirs = [];
   }
 
-let adapter_check ~context ~arch ~call_conv ~file ~text ~idirs =
-  Jide_jasmin.Adapter.check ~context arch call_conv ~file ~text ~idirs
+let adapter_check ~read ~context ~arch ~call_conv ~file ~text ~idirs =
+  Jide_jasmin.Adapter.check ~resolve:read ~context arch call_conv ~file ~text
+    ~idirs
 
 let create ?(check = adapter_check) ?(context = Context.of_file) () =
   {
@@ -204,6 +211,20 @@ let project_diagnostics t =
   match t.project with
   | None -> []
   | Some loaded -> Project.diagnostics ~uri:(uri_of_project loaded) loaded
+
+(* The project files are read once per directory, so a change to one, or one
+   that appears or goes, is seen only when they are read again. The root's own
+   project is found by the same walk as the documents'. Everything built under
+   the old settings goes with them. *)
+let reload_projects t =
+  Hashtbl.reset t.projects;
+  Hashtbl.reset t.discovered;
+  Hashtbl.reset t.folder_lists;
+  forget_resolutions t;
+  forget_analyses t;
+  match t.root with
+  | None -> ()
+  | Some directory -> t.project <- Some (project_above t directory)
 
 let set_root t root =
   t.root <- root;
@@ -593,11 +614,12 @@ let folders_under t root =
    first, and a project that names none keeps the base's bindings.
    [JASMINPATH] binds after them, as the compiler binds it after its [-I]
    options. Inference adds only the names left unbound. *)
-let inferred_for t (document : Document.t) ~root entry =
+let inferred_for ?read t (document : Document.t) ~root entry =
   let key = Index.normalise entry in
-  match Hashtbl.find_opt t.inferred key with
-  | Some inferred -> inferred
-  | None ->
+  match (read, Hashtbl.find_opt t.inferred key) with
+  | None, Some inferred -> inferred
+  | _ ->
+      let read = Option.value ~default:(read_file t) read in
       let project = (project_of t document).Project.project in
       let fixed arch =
         let own = Project.idirs project ~arch in
@@ -606,23 +628,26 @@ let inferred_for t (document : Document.t) ~root entry =
       in
       let inferred =
         Infer.entry ~root ~folders:(folders_under t root) ~fixed
-          ~default:t.base.arch ~read:(read_file t) key
+          ~default:t.base.arch ~read key
       in
       Hashtbl.replace t.inferred key inferred;
       inferred
 
 (* The context of a document's file. The walk follows each entry's own
-   bindings. *)
-let context_for t (document : Document.t) file =
+   bindings. A caller that passes [read] gets a fresh answer, read through it,
+   and the caches take that answer. *)
+let context_for ?read t (document : Document.t) file =
   let key = Index.normalise file in
-  match Hashtbl.find_opt t.contexts key with
-  | Some context -> context
-  | None ->
+  match (read, Hashtbl.find_opt t.contexts key) with
+  | None, Some context -> context
+  | _ ->
       let root = search_root t document file in
       let context =
         t.context_stage ~entries:(entries t document)
-          ~idirs:(fun entry -> (inferred_for t document ~root entry).idirs)
-          ~read:(read_file t) file
+          ~idirs:(fun entry ->
+            (inferred_for ?read t document ~root entry).idirs)
+          ~read:(Option.value ~default:(read_file t) read)
+          file
       in
       Hashtbl.replace t.contexts key context;
       context
@@ -630,18 +655,18 @@ let context_for t (document : Document.t) file =
 (* A document takes the settings of the entry it is checked in. A document
    that no entry requires is its own entry. When the context stage fails, the
    document counts as alone here, and [context_of] reports the failure. *)
-let settings_for t (document : Document.t) =
+let settings_for ?read t (document : Document.t) =
   match Document.path document with
   | None ->
       { t.base with idirs = Jide_jasmin.Adapter.with_jasmin_path t.base.idirs }
   | Some file ->
       let root = search_root t document file in
       let entry =
-        match context_for t document file with
+        match context_for ?read t document file with
         | context -> Option.value ~default:file (Context.entry context)
         | exception _ -> file
       in
-      let inferred = inferred_for t document ~root entry in
+      let inferred = inferred_for ?read t document ~root entry in
       {
         arch = inferred.Infer.arch;
         call_conv = t.base.call_conv;
@@ -731,6 +756,9 @@ let alone_context (document : Document.t) =
   | Some path -> Context.alone path
   | None -> Context.alone (Document.uri document)
 
+(* The context [settings_for] found, from the cache it filled. A context stage
+   that failed there left nothing in the cache, so it runs and fails again
+   here, inside the analysis's catch-all. *)
 let context_of t (document : Document.t) =
   match Document.path document with
   | None -> alone_context document
@@ -781,12 +809,10 @@ let blank_snapshot_for ~(file : string) ~(arch : Jide_jasmin.Adapter.arch) =
    A resolver that raises leaves the empty index of {!blank_snapshot_for}, and
    the facts go in all the same: they came from the check, which is a different
    stage, and the value holds one copy of them either way. *)
-let snapshot_of t ~idirs ~(file : string) ~(text : string)
+let snapshot_of t ~read ~idirs ~(file : string) ~(text : string)
     ~(facts : Jide_jasmin.Facts.t) ~(arch : Jide_jasmin.Adapter.arch) =
   let build () =
-    let resolve =
-      Resolve.of_text ~cache:t.parsed ~idirs ~read:(read_file t) ~file text
-    in
+    let resolve = Resolve.of_text ~cache:t.parsed ~idirs ~read ~file text in
     let index =
       match Resolve.file resolve file with
       | Some index -> index
@@ -798,6 +824,37 @@ let snapshot_of t ~idirs ~(file : string) ~(text : string)
   | snapshot -> snapshot
   | exception _ -> { (blank_snapshot_for ~file ~arch) with facts }
 
+(* A reader that notes what it is asked for. The check, the context stage and
+   the resolver all read through one of these, so the analysis knows every
+   file its answer depends on. The first answer for a path is the one kept:
+   the text of a file does not change inside one analysis. *)
+let recording_reader t =
+  let reads = Hashtbl.create 16 in
+  let order = ref [] in
+  let read path =
+    let text = read_file t path in
+    if not (Hashtbl.mem reads path) then (
+      Hashtbl.replace reads path (Option.map digest text);
+      order := path :: !order);
+    text
+  in
+  let recorded () =
+    List.rev_map (fun path -> (path, Hashtbl.find reads path)) !order
+  in
+  (read, recorded)
+
+(* Whether a file an analysis read now reads differently, from an open buffer
+   or from the disk. The document's own text is covered by its key, so only
+   the files it reached through a [require], a [from], a context entry or a
+   project are told apart here. *)
+let reads_changed t (analysis : analysis) =
+  List.exists
+    (fun (path, before) ->
+      not
+        (Option.equal String.equal before
+           (Option.map digest (read_file t path))))
+    analysis.reads
+
 (* The whole analysis of one document. Nothing here raises: the check, the
    index and the resolver, and the context stage all run under a catch-all, so
    an exception anywhere in the pipeline becomes one [internal] diagnostic. A
@@ -808,7 +865,8 @@ let analyse t ~uri (document : Document.t) key =
   let file =
     match Document.path document with Some path -> path | None -> uri
   in
-  let settings = settings_for t document in
+  let read, recorded = recording_reader t in
+  let settings = settings_for ~read t document in
   let failed exn =
     {
       uri = Document.uri document;
@@ -823,6 +881,7 @@ let analyse t ~uri (document : Document.t) key =
           internal_diagnostic ("the analysis raised: " ^ Printexc.to_string exn);
         ];
       required = [];
+      reads = recorded ();
     }
   in
   match
@@ -841,7 +900,7 @@ let analyse t ~uri (document : Document.t) key =
         ([ size_diagnostic ], Jide_jasmin.Facts.empty, [])
       else
         match
-          t.check ~context:in_context ~arch:settings.arch
+          t.check ~read ~context:in_context ~arch:settings.arch
             ~call_conv:settings.call_conv ~file ~text:body ~idirs:settings.idirs
         with
         | result ->
@@ -857,7 +916,8 @@ let analyse t ~uri (document : Document.t) key =
               [] )
     in
     let snapshot =
-      snapshot_of t ~idirs:settings.idirs ~file ~text ~facts ~arch:settings.arch
+      snapshot_of t ~read ~idirs:settings.idirs ~file ~text ~facts
+        ~arch:settings.arch
     in
     {
       uri = Document.uri document;
@@ -869,6 +929,7 @@ let analyse t ~uri (document : Document.t) key =
       context;
       diagnostics;
       required;
+      reads = recorded ();
     }
   with
   | analysis -> analysis
@@ -880,7 +941,8 @@ let check t ~uri =
   | Some document -> (
       let key = (Document.version document, digest (Document.text document)) in
       match Hashtbl.find_opt t.analyses (key_of uri) with
-      | Some stored when stored.key = key -> Some stored
+      | Some stored when stored.key = key && not (reads_changed t stored) ->
+          Some stored
       | _ ->
           let analysis = analyse t ~uri document key in
           Hashtbl.replace t.analyses (key_of uri) analysis;
@@ -893,3 +955,38 @@ let check t ~uri =
           then Hashtbl.replace t.parsed_snapshots (key_of uri) analysis.snapshot;
           t.analysis_count <- t.analysis_count + 1;
           Some analysis)
+
+(* The open documents, other than [uri], whose last analysis read the file
+   [uri] names. A change to that file (a buffer edit, a save, or a change on
+   disk) may change what they say, so a caller re-checks them. *)
+let dependents t ~uri =
+  match Jide_lang.Uri.path (Jide_lang.Uri.of_string uri) with
+  | None -> []
+  | Some path ->
+      let changed = Index.normalise path in
+      let own = key_of uri in
+      Hashtbl.fold
+        (fun key (analysis : analysis) found ->
+          if
+            (not (String.equal key own))
+            && Hashtbl.mem t.documents key
+            && List.exists
+                 (fun (read, _) -> String.equal (Index.normalise read) changed)
+                 analysis.reads
+          then analysis.uri :: found
+          else found)
+        t.analyses []
+      |> List.sort String.compare
+
+(* A file changed on disk. A resolution is kept until something it was built
+   from changes and nothing tells it that a file did, so they go. The
+   analyses are not dropped: [check] reads every file an analysis read and
+   finds the ones that now differ. A [.jazz] file that appeared or went may
+   join or leave the entry set, so the entries found under a directory are
+   found again and no analysis made from the old set is kept. *)
+let file_changed t ~entries_changed =
+  forget_resolutions t;
+  if entries_changed then (
+    Hashtbl.reset t.discovered;
+    Hashtbl.reset t.folder_lists;
+    forget_analyses t)
