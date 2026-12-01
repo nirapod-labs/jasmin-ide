@@ -73,16 +73,15 @@ The server is started with the shell environment of the worktree, so it finds
 
 ## Settings passed to the server
 
-`lsp.jasmin-lsp.initialization_options` passes three things through, and
-ignores the rest of the table:
+The server reads one option, the delay before it checks a document again
+after a change. It takes 50 to 1000 milliseconds and defaults to 250. The
+extension passes it on and drops anything else in the table.
 
 ```json
 {
   "lsp": {
     "jasmin-lsp": {
       "initialization_options": {
-        "arch": "x86-64",
-        "include": { "SECP": "src/jasmin", "ARCH": "src/jasmin/x86_64" },
         "diagnostics": { "delay": 250 }
       }
     }
@@ -90,17 +89,10 @@ ignores the rest of the table:
 }
 ```
 
-- `arch` is the target architecture used when there is no project file. The
-  default there is `x86-64`.
-- `include` is the set of named include paths used when there is no project
-  file, as an object of name to directory.
-- `diagnostics.delay` is how long the server waits for changes to stop before
-  it checks a document, in milliseconds. It accepts 50 to 1000, and 250 is the
-  default.
-
-A `jasmin-project.json` at the workspace root takes precedence over `arch` and
-`include`. The table must be a JSON object; anything else is reported as a
-setting error.
+The server works out each entry's architecture and include paths from the
+source tree, and reads a `jasmin.json` at the project root for the rest. The
+extension hands Zed's JSON language server a schema for that file, so it is
+checked as you type.
 
 ## Building the extension for a dev install
 

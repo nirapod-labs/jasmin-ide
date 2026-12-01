@@ -52,8 +52,20 @@ val annotation_keys : string list
 (** The annotation labels the compiler reads, sorted: [stacksize],
     [calldepth], [ct], [sct] and the rest. *)
 
+val typing_forms : string list
+(** The names after [#] that the compiler's typing takes apart itself, before
+    it looks an intrinsic up: [declassify], [randombytes], [spill] and
+    [unspill]. No architecture's table lists them. *)
+
+val after_hash : arch:string -> string list -> string list
+(** [after_hash ~arch names] is what completion offers after [#] when [names]
+    are the architecture's intrinsic names: each name, then every spelling of
+    it with a suffix, as a program writes it ([VPADD_8u32], [ADDScc]), then
+    {!typing_forms}. *)
+
 val completion :
   ?trigger:trigger ->
+  ?text:string ->
   arch:Jide_jasmin.Adapter.arch ->
   index:Index.t ->
   resolve:Resolve.t ->
@@ -70,7 +82,15 @@ val completion :
     the variables, which is where a function a [require] brought in already
     is. The list is filtered by the word being typed and sorted by label; an
     empty prefix lists everything. Nothing is looked up that is not in [arch],
-    [index] and [resolve]: there is no re-check, and no file is read. *)
+    [index] and [resolve]: there is no re-check, and no file is read.
+
+    [text] is the document as it is now, when it has changed since [index]
+    was built. The word and the context are read from it, and [byte] is
+    moved to the same place in [index]'s text for the scope. The move knows
+    one edited region, the part between the longest common prefix and
+    suffix of the two texts, and a byte inside it goes to where the region
+    starts. Two edits far apart between two checks put the scope at the
+    first of them until the next check. *)
 
 type signature = {
   label : string;  (** the signature as the editor prints it, callee first *)
@@ -85,6 +105,7 @@ type signature = {
 val signature_help :
   arch:Jide_jasmin.Adapter.arch ->
   ?facts:Jide_jasmin.Facts.t ->
+  ?text:string ->
   index:Index.t ->
   resolve:Resolve.t ->
   byte:int ->

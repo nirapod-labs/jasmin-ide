@@ -78,17 +78,19 @@ val entries_of_directory : string -> string list
 
 val of_file :
   entries:string list ->
-  idirs:(string * string) list ->
+  idirs:(string -> (string * string) list) ->
   read:(string -> string option) ->
   string ->
   t
 (** [of_file ~entries ~idirs ~read file] is the context of [file]. [entries]
-    are the project's entry files, in the order the project lists them;
-    [idirs] are its named include paths, which a [from NAME require] reads
-    through and the compiler reads the same way; [read] gives the text of a
-    file, so the caller decides whether an open buffer comes before the disk.
-    [entries] may hold one file the caller uses instead of the project's
-    list, which is how the client's own override works. *)
+    are the project's entry files, in the order the project lists them.
+    [idirs entry] is the named include paths of [entry], which a
+    [from NAME require] reads through as the compiler does. Each entry has
+    its own, because two entries may bind one name to different folders.
+    [read] gives the text of a file, so the caller decides whether an open
+    buffer comes before the disk. [entries] may hold one file the caller uses
+    instead of the project's list, which is how the client's own override
+    works. *)
 
 val describe : t -> string
 (** One line saying where the file is checked, for a log or a hover. *)

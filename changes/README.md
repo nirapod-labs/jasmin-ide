@@ -1,5 +1,7 @@
 # Changelog fragments
 
+Fragments start after the first release. Until then a change adds none.
+
 One file per change, named `<area>-<short-slug>.md`, with the area one of
 `server`, `vscode`, `zed` or `grammar`. When a release is cut, the person
 cutting it moves the fragments into a new section of `CHANGES.md` and deletes

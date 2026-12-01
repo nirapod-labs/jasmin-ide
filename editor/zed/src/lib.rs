@@ -51,11 +51,6 @@ const RELEASE_DIGESTS: &[(&str, &str)] = &[];
 /// this build cannot download a server rather than guessing a location.
 const RELEASE_REPOSITORY: &str = "";
 
-/// The keys of `lsp.jasmin-lsp.initialization_options` that are passed to the
-/// server unchanged. The server takes `arch` and `include` when there is no
-/// project file, and nothing else in that table is its business.
-const FORWARDED_OPTION_KEYS: [&str; 2] = ["arch", "include"];
-
 struct JasminExtension;
 
 impl zed::Extension for JasminExtension {
@@ -115,13 +110,45 @@ impl zed::Extension for JasminExtension {
         let Value::Object(options) = options else {
             return Err(format!(
                 "`lsp.{SERVER_ID}.initialization_options` must be a table, such as \
-                 {{ \"arch\": \"x86-64\" }}"
+                 {{ \"diagnostics\": {{ \"delay\": 250 }} }}"
             ));
         };
         Ok(Some(Value::Object(forward_initialization_options(
             &options,
         ))))
     }
+
+    fn language_server_additional_workspace_configuration(
+        &mut self,
+        _language_server_id: &LanguageServerId,
+        target_language_server_id: &LanguageServerId,
+        _worktree: &Worktree,
+    ) -> zed::Result<Option<Value>> {
+        if target_language_server_id.as_ref() != JSON_SERVER_ID {
+            return Ok(None);
+        }
+        project_file_schema().map(Some)
+    }
+}
+
+/// The id of Zed's JSON language server, which checks `jasmin.json` against
+/// the schema this extension hands it.
+const JSON_SERVER_ID: &str = "json-language-server";
+
+/// The schema of `jasmin.json`. The VS Code extension ships the same file.
+const PROJECT_FILE_SCHEMA: &str = include_str!("../schemas/jasmin.schema.json");
+
+/// The JSON language server's settings that tie `jasmin.json` to its schema.
+fn project_file_schema() -> zed::Result<Value> {
+    let schema: Value = zed::serde_json::from_str(PROJECT_FILE_SCHEMA)
+        .map_err(|error| format!("the bundled `jasmin.json` schema is not JSON: {error}"))?;
+    Ok(zed::serde_json::json!({
+        "json": {
+            "schemas": [
+                { "fileMatch": ["jasmin.json"], "schema": schema }
+            ]
+        }
+    }))
 }
 
 /// The four places the server is taken from, in the order they are tried.
@@ -366,11 +393,6 @@ fn asset_name(version: &str, platform: &str) -> String {
 /// the rest of the user's table.
 fn forward_initialization_options(options: &Map<String, Value>) -> Map<String, Value> {
     let mut forwarded = Map::new();
-    for key in FORWARDED_OPTION_KEYS {
-        if let Some(value) = options.get(key) {
-            forwarded.insert(key.to_string(), value.clone());
-        }
-    }
     if let Some(delay) = options
         .get("diagnostics")
         .and_then(|diagnostics| diagnostics.get("delay"))
@@ -387,6 +409,14 @@ zed::register_extension!(JasminExtension);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_project_file_schema_is_handed_to_the_json_server() {
+        let settings = project_file_schema().expect("the schema parses");
+        let schemas = &settings["json"]["schemas"];
+        assert_eq!(schemas[0]["fileMatch"][0], "jasmin.json");
+        assert_eq!(schemas[0]["schema"]["title"], "Jasmin project");
+    }
 
     #[test]
     fn the_asset_name_carries_the_version_and_the_platform() {
@@ -429,7 +459,6 @@ mod tests {
         let options: Value = zed::serde_json::from_str(
             r#"{
                 "arch": "arm",
-                "include": { "SECP": "src/jasmin" },
                 "diagnostics": { "delay": 500, "unused": true },
                 "trace": "verbose"
             }"#,
@@ -442,8 +471,6 @@ mod tests {
         let forwarded = forward_initialization_options(options);
         let expected: Value = zed::serde_json::from_str(
             r#"{
-                "arch": "arm",
-                "include": { "SECP": "src/jasmin" },
                 "diagnostics": { "delay": 500 }
             }"#,
         )

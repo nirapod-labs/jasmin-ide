@@ -37,6 +37,10 @@ val set_settings : t -> settings -> unit
     include paths are part of what an analysis says, and neither is part of
     the version-and-digest key it is found by. *)
 
+val inferred : t -> uri:string -> (string * Infer.t) option
+(** The entry the document [uri] is checked in, and what inference found for
+    it. [None] for a document that is not open or not a file. *)
+
 val project : t -> Project.loaded option
 (** The project file above the workspace root, when one was found. *)
 
@@ -68,7 +72,7 @@ type checker =
 
 type context_stage =
   entries:string list ->
-  idirs:(string * string) list ->
+  idirs:(string -> (string * string) list) ->
   read:(string -> string option) ->
   string ->
   Context.t
@@ -88,11 +92,10 @@ val set_root : t -> string option -> unit
     refuses every path until a root is recorded.
 
     Every check finds its own document's project by walking up from the
-    document, whether or not a root was named: a file under a
-    [jasmin.project] is analysed under it. The architecture, the calling
-    convention and the include paths come from that file where it sets them
-    and from the defaults where it does not, and a value the adapter does not
-    know is reported as a problem rather than reaching the library. *)
+    document, whether or not a root was named, and uses the nearest
+    [jasmin.json]. A document takes the architecture and include paths of
+    the entry it is checked in. {!Infer} works out both from the tree, after
+    the project's [dependencies] bind their names. *)
 
 val root : t -> string option
 (** The root [set_root] recorded, unchanged. *)
@@ -273,6 +276,14 @@ val check : t -> uri:string -> analysis option
 
 val analysis : t -> uri:string -> analysis option
 (** The analysis stored for [uri], without doing any work. *)
+
+val parsed_snapshot : t -> uri:string -> snapshot option
+(** [parsed_snapshot t ~uri] is {!snapshot}, unless the last analysis met a
+    syntax error: then it is the snapshot of the last analysis of [uri] whose
+    text parsed, when there was one. A statement being typed does not parse,
+    and recovery drops the item that holds it, so the latest snapshot has no
+    local scope there. The one from before the edit still has it. Like
+    {!snapshot} it does no work of its own. *)
 
 val snapshot : t -> uri:string -> snapshot option
 (** [snapshot t ~uri] is the index, the resolver, the typed facts and the

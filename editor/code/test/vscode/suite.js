@@ -309,6 +309,28 @@ async function checkCompletion(document, position, capabilities) {
  * passing `textDocument/prepareRename` and `textDocument/rename` through; the
  * trace lines it writes are part of the check.
  */
+/**
+ * The extension ties `jasmin.json` to its schema. VS Code's JSON support
+ * reports the field the schema refuses, and the schema allows the comment
+ * above it, so no "Comments are not permitted" error comes with it.
+ */
+async function checkProjectSchema(folder) {
+  const document = await vscode.workspace.openTextDocument(join(folder, "schema-check", "jasmin.json"));
+  await vscode.window.showTextDocument(document);
+  const messages = () => vscode.languages.getDiagnostics(document.uri).map((diagnostic) => diagnostic.message);
+  await waitFor(
+    () => messages().some((message) => message.includes("arch")),
+    30000,
+    `the schema never refused the arch field of ${document.uri.fsPath}; diagnostics: ${JSON.stringify(messages())}`,
+    "a diagnostic on the arch field of schema-check/jasmin.json"
+  );
+  assert.ok(
+    !messages().some((message) => message.includes("Comments")),
+    `the schema did not allow the comment: ${JSON.stringify(messages())}`
+  );
+  record("suite", "state", `the schema refused the arch field: ${JSON.stringify(messages())}`);
+}
+
 async function checkRename(document, positions, capabilities) {
   const check = "rename";
   const provider = capabilities.renameProvider;
@@ -573,6 +595,7 @@ async function run() {
   const positions = editingHelpPositions(project);
   await checkCompletion(project, positions.completion, capabilities);
   await checkRename(project, positions, capabilities);
+  await checkProjectSchema(folder.uri.fsPath);
 
   // The restart command stops the running client and starts another one, so
   // both halves of the lifecycle run once more, both observed. The new server is

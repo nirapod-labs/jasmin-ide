@@ -11,7 +11,7 @@ lib/only.jinc, but that entry is not searched, so only.jinc is checked alone.
 
   $ server="$(pwd)/../../../lsp-server/native/main.exe"
   $ mkdir -p project/lib outside
-  $ printf '[jasmin]\n' > project/jasmin.project
+  $ printf '{}\n' > project/jasmin.json
   $ printf 'param int WIDTH = 4;\n' > project/lib/params.jinc
   $ cat > project/lib/util.jinc <<'EOF'
   > fn widen(reg u32 value) -> reg u32 {

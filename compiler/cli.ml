@@ -13,7 +13,7 @@ let read_opt path =
    entry, outermost first: the first .jazz file that requires it, directly or
    through other files, and the files in between. The entries are the .jazz
    files under the project root, which is the directory of the nearest
-   jasmin.project at or above the file. With no project file above it the
+   jasmin.json at or above the file. With no project file above it the
    search stays in the file's own directory, because there is no root to
    bound a walk up the tree. A .jazz file is an entry by default, so it is
    checked on its own and nothing is searched; a file no entry requires is
@@ -36,7 +36,9 @@ let context_of ~(idirs : (string * string) list) (file : string) : string list =
     in
     let entries = Jide_engine.Context.entries_of_directory directory in
     let context =
-      Jide_engine.Context.of_file ~entries ~idirs ~read:read_opt file
+      Jide_engine.Context.of_file ~entries
+        ~idirs:(fun _ -> idirs)
+        ~read:read_opt file
     in
     match List.rev (Jide_engine.Context.chain context) with
     | _document :: context -> List.rev context

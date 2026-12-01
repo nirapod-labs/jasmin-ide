@@ -110,21 +110,26 @@ let serve () =
      read the same snapshot. Workspace symbols and semantic tokens have no
      answer yet, are not advertised, and get the protocol's empty answer if a
      client asks anyway. *)
+  let current_text ~uri =
+    Option.map Jide_engine.Document.text
+      (Jide_engine.Engine.document engine ~uri)
+  in
   let completion ~uri ~byte =
-    match Jide_engine.Engine.snapshot engine ~uri with
+    match Jide_engine.Engine.parsed_snapshot engine ~uri with
     | Some snapshot ->
         Some
           (completion_of
-             (Jide_engine.Complete.completion ~arch:snapshot.arch
-                ~index:snapshot.index ~resolve:snapshot.resolve ~byte ()))
+             (Jide_engine.Complete.completion ?text:(current_text ~uri)
+                ~arch:snapshot.arch ~index:snapshot.index
+                ~resolve:snapshot.resolve ~byte ()))
     | None -> None
   in
   let signature_help ~uri ~byte =
-    match Jide_engine.Engine.snapshot engine ~uri with
+    match Jide_engine.Engine.parsed_snapshot engine ~uri with
     | Some snapshot ->
         Option.map signature_help_of
-          (Jide_engine.Complete.signature_help ~arch:snapshot.arch
-             ~index:snapshot.index ~resolve:snapshot.resolve
+          (Jide_engine.Complete.signature_help ?text:(current_text ~uri)
+             ~arch:snapshot.arch ~index:snapshot.index ~resolve:snapshot.resolve
              ~facts:snapshot.facts ~byte ())
     | None -> None
   in

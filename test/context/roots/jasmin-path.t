@@ -6,7 +6,7 @@ a name is checked in that entry's context.
 
   $ server="$(pwd)/../../../lsp-server/native/main.exe"
   $ mkdir -p app/lib
-  $ printf '[jasmin]\n' > app/jasmin.project
+  $ printf '{}\n' > app/jasmin.json
   $ cat > app/entry.jazz <<'SRC'
   > param int W = 4;
   > from P require "w.jinc"

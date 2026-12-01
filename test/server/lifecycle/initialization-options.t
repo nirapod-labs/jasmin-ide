@@ -14,7 +14,7 @@ server receives:
   $ options=$(cat ../../fixtures/initialization-options.json)
   $ printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{},"initializationOptions":%s}}\n\n{"jsonrpc":"2.0","id":2,"method":"shutdown"}\n\n{"jsonrpc":"2.0","method":"exit"}\n' "$options" > nested.frames
   $ head -n 1 nested.frames
-  {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{},"initializationOptions":{"arch":"x86-64","include":{"SECP":"src/jasmin"},"diagnostics":{"delay":500}}}}
+  {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{},"initializationOptions":{"diagnostics":{"delay":500}}}}
 
 The nested shape is read and applied. The server clamps it and logs the new
 debounce when the value changes, which is the line below.

@@ -43,10 +43,6 @@ function settingsFromFixture() {
       switch (section) {
         case "diagnostics.delay":
           return fixture.diagnostics.delay;
-        case "arch":
-          return fixture.arch;
-        case "include":
-          return fixture.include;
         default:
           return undefined;
       }
@@ -64,10 +60,10 @@ test("the launch plan sends the fixture's options unchanged", () => {
   assert.deepEqual(launch.initializationOptions, fixture);
 });
 
-test("the fixture's options are the three documented keys, the delay nested", () => {
+test("the fixture's options are one key, with the delay nested", () => {
   const options = toInitializationOptions(settingsFromFixture());
 
-  assert.deepEqual(Object.keys(options).sort(), ["arch", "diagnostics", "include"]);
+  assert.deepEqual(Object.keys(options), ["diagnostics"]);
   assert.deepEqual(Object.keys(options.diagnostics), ["delay"]);
   assert.equal(JSON.stringify(options).includes("diagnosticsDelay"), false);
 });

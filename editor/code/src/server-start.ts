@@ -12,8 +12,6 @@
 export interface LaunchSettings {
   readonly serverArgs: readonly string[];
   readonly diagnosticsDelay: number;
-  readonly arch: string;
-  readonly include: Readonly<Record<string, string>>;
 }
 
 /** The diagnostics section of those options: the one setting it carries. */
@@ -21,14 +19,8 @@ export interface DiagnosticsOptions {
   readonly delay: number;
 }
 
-/**
- * The `initialize` options the client sends: `arch` and `include` carry the
- * project file's own key names, and `diagnostics.delay` is the one name the
- * server reads out of the request.
- */
+/** The `initialize` options the client sends. The server reads `diagnostics.delay`. */
 export interface InitializationOptions {
-  readonly arch: string;
-  readonly include: Record<string, string>;
   readonly diagnostics: DiagnosticsOptions;
 }
 
@@ -59,8 +51,6 @@ export function planServerLaunch(command: string, settings: LaunchSettings): Ser
     args: [...settings.serverArgs],
     transport: "stdio",
     initializationOptions: {
-      arch: settings.arch,
-      include: {...settings.include},
       diagnostics: {delay: settings.diagnosticsDelay}
     }
   };

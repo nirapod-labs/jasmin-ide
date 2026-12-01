@@ -1,20 +1,27 @@
-(* The project file, [jasmin.project]: an INI file with one optional
-   [[jasmin]] section, one [key = value] per line, whole-line comments and
-   repeated keys that accumulate in file order. It is found by walking up from
-   the file being analysed, and every problem in it is reported at the line it
-   is on rather than only in a log. *)
+type dependency =
+  | Folder of string
+  | By_arch of (Jide_jasmin.Adapter.arch * string) list
 
-type t = {
-  arch : Jide_jasmin.Adapter.arch option;
-  call_conv : Jide_jasmin.Adapter.call_conv option;
-  idirs : (string * string) list;  (** in the order the file gives them *)
-  entries : string list;
+type t = { entries : string list; dependencies : (string * dependency) list }
+
+let empty = { entries = []; dependencies = [] }
+
+let idirs project ~arch =
+  List.filter_map
+    (fun (name, dependency) ->
+      match dependency with
+      | Folder path -> Some (name, path)
+      | By_arch paths ->
+          Option.map (fun path -> (name, path)) (List.assoc_opt arch paths))
+    project.dependencies
+
+let file_name = "jasmin.json"
+
+type problem = {
+  span : Jide_lang.Span.t;
+  message : string;
+  severity : Jide_lang.Diagnostic.severity;
 }
-
-let empty = { arch = None; call_conv = None; idirs = []; entries = [] }
-let file_name = "jasmin.project"
-
-type problem = { span : Jide_lang.Span.t; message : string }
 
 type loaded = {
   path : string option;
@@ -24,12 +31,9 @@ type loaded = {
   problems : problem list;
 }
 
-(* No file: no path, no text, no setting and nothing wrong. *)
 let absent = { path = None; text = ""; bom = 0; project = empty; problems = [] }
 let blank_span = Jide_lang.Span.make ~start_byte:0 ~end_byte:0
 
-(* The same rule as the engine's: a byte-order mark is not part of the file's
-   own text and every byte offset moves back by it. *)
 let strip_bom text =
   let length = String.length text in
   if
@@ -40,44 +44,6 @@ let strip_bom text =
   then (3, String.sub text 3 (length - 3))
   else (0, text)
 
-(* A blank within a line: a space, a tab, or a carriage return that no line
-   terminator took. *)
-let is_blank character = character = ' ' || character = '\t' || character = '\r'
-
-(* The part of a line that is not blank at either end, as the offsets left.
-   Every span below is taken from the result, so a problem covers the text it
-   is about and never the whitespace round it. *)
-let trim text start stop =
-  let start = ref start and stop = ref stop in
-  while !start < !stop && is_blank text.[!start] do
-    incr start
-  done;
-  while !stop > !start && is_blank text.[!stop - 1] do
-    decr stop
-  done;
-  (!start, !stop)
-
-(* The content of every line as [start, stop) byte offsets: the line feed
-   excluded, and a carriage return before it too. A text that ends in a line
-   feed has a final empty line, which is blank and so passed over. *)
-let line_bounds text =
-  let length = String.length text in
-  let rec loop index acc =
-    if index > length then List.rev acc
-    else
-      match String.index_from_opt text index '\n' with
-      | None -> List.rev ((index, length) :: acc)
-      | Some stop ->
-          let content_end =
-            if stop > index && text.[stop - 1] = '\r' then stop - 1 else stop
-          in
-          loop (stop + 1) ((index, content_end) :: acc)
-  in
-  loop 0 []
-
-(* The first [jasmin.project] in this directory or in the nearest directory
-   above it. The filesystem root stops the walk, and it does so by itself:
-   [Filename.dirname "/"] is "/". *)
 let rec find_above directory =
   let candidate = Filename.concat directory file_name in
   if Sys.file_exists candidate then Some candidate
@@ -85,25 +51,380 @@ let rec find_above directory =
     let parent = Filename.dirname directory in
     if String.equal parent directory then None else find_above parent
 
-(* The names of the values the file may hold. Their order is the order the
-   message that refuses a bad one lists the accepted values in. *)
-let arch_names = Jide_jasmin.Adapter.arch_names
-let call_conv_names = [ "linux"; "windows" ]
-let quoted names = String.concat ", " names
+(* Names in backticks, the last two joined by [last]. *)
+let quoted ~last names =
+  let names = List.map (fun name -> "`" ^ name ^ "`") names in
+  match List.rev names with
+  | final :: (_ :: _ as rest) ->
+      String.concat ", " (List.rev rest) ^ " " ^ last ^ " " ^ final
+  | _ -> String.concat "" names
 
-(* A path relative to the project file's directory, as an absolute one. Without
-   a named file there is no directory to resolve against, and the interface
-   says a relative path is then left as written rather than guessed against the
-   process's working directory. *)
 let resolve ~directory path =
   match directory with
   | None -> path
   | Some directory ->
-      if Filename.is_relative path then Filename.concat directory path else path
+      if Filename.is_relative path then
+        Context.normalise (Filename.concat directory path)
+      else Context.normalise path
 
-(* One problem for a file that is there and could not be read: the text is
-   empty, the defaults apply and the reader is told, which is what the
-   interface promises. *)
+let is_directory path =
+  match Sys.is_directory path with ok -> ok | exception Sys_error _ -> false
+
+(* The numeric parts of a version, so [2026.09.0+dev] gives [2026; 9; 0]. A
+   part that does not start with a digit ends the version. *)
+let numeric_parts version =
+  let rec take = function
+    | [] -> []
+    | part :: rest -> (
+        let digits = ref 0 in
+        while
+          !digits < String.length part
+          && match part.[!digits] with '0' .. '9' -> true | _ -> false
+        do
+          incr digits
+        done;
+        match int_of_string_opt (String.sub part 0 !digits) with
+        | Some number when !digits > 0 ->
+            if !digits = String.length part then number :: take rest
+            else [ number ]
+        | _ -> [])
+  in
+  take (String.split_on_char '.' version)
+
+let compare_versions a b =
+  let rec loop a b =
+    match (a, b) with
+    | [], [] -> 0
+    | x :: a, [] -> if x <> 0 then compare x 0 else loop a []
+    | [], y :: b -> if y <> 0 then compare 0 y else loop [] b
+    | x :: a, y :: b -> if x <> y then compare x y else loop a b
+  in
+  loop (numeric_parts a) (numeric_parts b)
+
+let satisfies ~constraint_ version =
+  let comparisons =
+    List.filter
+      (fun part -> part <> "")
+      (String.split_on_char ' '
+         (String.map (function '\t' -> ' ' | c -> c) constraint_))
+  in
+  let one comparison =
+    let operator, rest =
+      let starts prefix =
+        String.length comparison >= String.length prefix
+        && String.equal (String.sub comparison 0 (String.length prefix)) prefix
+      in
+      let cut prefix =
+        String.sub comparison (String.length prefix)
+          (String.length comparison - String.length prefix)
+      in
+      if starts ">=" then (Some ( >= ), cut ">=")
+      else if starts "<=" then (Some ( <= ), cut "<=")
+      else if starts ">" then (Some ( > ), cut ">")
+      else if starts "<" then (Some ( < ), cut "<")
+      else if starts "=" then (Some ( = ), cut "=")
+      else (Some ( >= ), comparison)
+    in
+    match (operator, numeric_parts rest) with
+    | Some operator, _ :: _ -> Some (operator (compare_versions version rest) 0)
+    | _ -> None
+  in
+  match comparisons with
+  | [] -> None
+  | comparisons ->
+      List.fold_left
+        (fun acc comparison ->
+          match (acc, one comparison) with
+          | Some acc, Some ok -> Some (acc && ok)
+          | _ -> None)
+        (Some true) comparisons
+
+(* Whether one folder name matches one part of a pattern. [*] matches any run
+   of characters and [?] matches one character. *)
+let rec part_matches pattern pi name ni =
+  if pi = String.length pattern then ni = String.length name
+  else
+    match pattern.[pi] with
+    | '*' ->
+        part_matches pattern (pi + 1) name ni
+        || (ni < String.length name && part_matches pattern pi name (ni + 1))
+    | '?' ->
+        ni < String.length name && part_matches pattern (pi + 1) name (ni + 1)
+    | c ->
+        ni < String.length name
+        && name.[ni] = c
+        && part_matches pattern (pi + 1) name (ni + 1)
+
+let split path =
+  List.filter
+    (fun part -> part <> "" && part <> ".")
+    (String.split_on_char '/' path)
+
+let glob_matches ~pattern path =
+  let rec go patterns names =
+    match (patterns, names) with
+    | [], [] -> true
+    | "**" :: rest, _ -> (
+        go rest names
+        || match names with [] -> false | _ :: names -> go patterns names)
+    | pattern :: rest, name :: names ->
+        part_matches pattern 0 name 0 && go rest names
+    | _ -> false
+  in
+  go (split pattern) (split path)
+
+let is_glob pattern =
+  String.exists (function '*' | '?' -> true | _ -> false) pattern
+
+(* Every file under [directory], as a sorted path relative to it. The walk
+   skips hidden folders and folders with a project file of their own, and
+   stops at a depth of eight, as [Context.entries_of_directory] does. *)
+let files_under directory =
+  let rec walk depth relative acc =
+    if depth > 8 then acc
+    else
+      let absolute =
+        if relative = "" then directory else Filename.concat directory relative
+      in
+      match Sys.readdir absolute with
+      | exception Sys_error _ -> acc
+      | names ->
+          Array.fold_left
+            (fun acc name ->
+              if name = "" || name.[0] = '.' then acc
+              else
+                let relative =
+                  if relative = "" then name else relative ^ "/" ^ name
+                in
+                let path = Filename.concat directory relative in
+                if is_directory path then
+                  if Sys.file_exists (Filename.concat path file_name) then acc
+                  else walk (depth + 1) relative acc
+                else relative :: acc)
+            acc names
+  in
+  List.sort String.compare (walk 0 "" [])
+
+(* The version number in the compiler's banner, such as [2026.09.0]. *)
+let compiler_version () =
+  match
+    List.rev
+      (List.filter
+         (fun word -> word <> "")
+         (String.split_on_char ' ' Jide_jasmin.Adapter.jasmin_version))
+  with
+  | last :: _ -> last
+  | [] -> Jide_jasmin.Adapter.jasmin_version
+
+let fields = [ "jasmin"; "entry"; "dependencies" ]
+
+let is_identifier name =
+  name <> ""
+  && (match name.[0] with 'A' .. 'Z' | 'a' .. 'z' | '_' -> true | _ -> false)
+  && String.for_all
+       (function
+         | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_' -> true | _ -> false)
+       name
+
+let parse ?path text =
+  let bom, body = strip_bom text in
+  let problems = ref [] in
+  let report severity (span : Jide_lang.Span.t) message =
+    problems :=
+      { span = Jide_lang.Span.shift span bom; message; severity } :: !problems
+  in
+  let error = report Jide_lang.Diagnostic.Error in
+  let warning = report Jide_lang.Diagnostic.Warning in
+  let directory = Option.map Filename.dirname path in
+  let on_disk = Option.is_some path in
+  let folder (value : Jsonc.t) ~what =
+    match value.value with
+    | Jsonc.String "" ->
+        error value.span (what ^ " needs a folder");
+        None
+    | Jsonc.String written ->
+        let resolved = resolve ~directory written in
+        if on_disk && not (is_directory resolved) then (
+          error value.span (Printf.sprintf "`%s` is not a folder" written);
+          None)
+        else Some resolved
+    | other ->
+        error value.span
+          (Printf.sprintf "%s takes a folder as a string, not %s" what
+             (Jsonc.kind other));
+        None
+  in
+  let entries (value : Jsonc.t) =
+    let patterns =
+      match value.value with
+      | Jsonc.String _ -> [ value ]
+      | Jsonc.Array items -> items
+      | other ->
+          error value.span
+            (Printf.sprintf
+               "`entry` takes a file pattern or a list of patterns, not %s"
+               (Jsonc.kind other));
+          []
+    in
+    let files =
+      lazy
+        (match directory with
+        | Some directory -> files_under directory
+        | None -> [])
+    in
+    List.fold_left
+      (fun acc (pattern : Jsonc.t) ->
+        match pattern.value with
+        | Jsonc.String "" ->
+            error pattern.span "an entry pattern can't be empty";
+            acc
+        | Jsonc.String written when is_glob written -> (
+            match directory with
+            | None -> acc
+            | Some directory -> (
+                match
+                  List.filter
+                    (fun file -> glob_matches ~pattern:written file)
+                    (Lazy.force files)
+                with
+                | [] ->
+                    warning pattern.span
+                      (Printf.sprintf "`%s` matches no file" written);
+                    acc
+                | matched ->
+                    acc
+                    @ List.map
+                        (fun file ->
+                          Context.normalise (Filename.concat directory file))
+                        matched))
+        | Jsonc.String written ->
+            let resolved = resolve ~directory written in
+            if on_disk && not (Sys.file_exists resolved) then (
+              error pattern.span
+                (Printf.sprintf "the entry file `%s` does not exist" written);
+              acc)
+            else acc @ [ resolved ]
+        | other ->
+            error pattern.span
+              (Printf.sprintf "each item of `entry` is a file pattern, not %s"
+                 (Jsonc.kind other));
+            acc)
+      [] patterns
+    |> List.fold_left
+         (fun acc file -> if List.mem file acc then acc else acc @ [ file ])
+         []
+  in
+  let dependencies (value : Jsonc.t) =
+    match value.value with
+    | Jsonc.Object members ->
+        List.fold_left
+          (fun acc { Jsonc.key; key_span; member } ->
+            if not (is_identifier key) then (
+              error key_span
+                (Printf.sprintf
+                   "`%s` can't follow `from` in a require. A name is letters, \
+                    digits and `_`, and doesn't start with a digit"
+                   key);
+              acc)
+            else if List.mem_assoc key acc then (
+              error key_span (Printf.sprintf "`%s` appears twice" key);
+              acc)
+            else
+              match member.value with
+              | Jsonc.Object by_arch ->
+                  let paths =
+                    List.filter_map
+                      (fun { Jsonc.key = arch; key_span; member } ->
+                        match Jide_jasmin.Adapter.arch_of_string arch with
+                        | None ->
+                            error key_span
+                              (Printf.sprintf
+                                 "unknown architecture `%s`. Use one of %s" arch
+                                 (quoted ~last:"or"
+                                    Jide_jasmin.Adapter.arch_names));
+                            None
+                        | Some arch_value ->
+                            Option.map
+                              (fun path -> (arch_value, path))
+                              (folder member
+                                 ~what:(Printf.sprintf "`%s` for %s" key arch)))
+                      by_arch
+                  in
+                  acc @ [ (key, By_arch paths) ]
+              | _ -> (
+                  match folder member ~what:(Printf.sprintf "`%s`" key) with
+                  | Some path -> acc @ [ (key, Folder path) ]
+                  | None -> acc))
+          [] members
+    | other ->
+        error value.span
+          (Printf.sprintf
+             "`dependencies` takes an object that maps names to folders, not %s"
+             (Jsonc.kind other));
+        []
+  in
+  let project =
+    match Jsonc.parse body with
+    | Error (span, message) ->
+        error span message;
+        empty
+    | Ok None -> empty
+    | Ok (Some { value = Jsonc.Object members; _ }) ->
+        let seen = ref [] in
+        List.fold_left
+          (fun project { Jsonc.key; key_span; member } ->
+            if List.mem key !seen then (
+              error key_span (Printf.sprintf "`%s` appears twice" key);
+              project)
+            else (
+              seen := key :: !seen;
+              match key with
+              | "$schema" -> project
+              | "jasmin" -> (
+                  match member.value with
+                  | Jsonc.String constraint_ -> (
+                      let version = compiler_version () in
+                      match satisfies ~constraint_ version with
+                      | None ->
+                          error member.span
+                            (Printf.sprintf
+                               "`%s` is not a version constraint. Write one \
+                                like `>=2026.09`"
+                               constraint_);
+                          project
+                      | Some true -> project
+                      | Some false ->
+                          warning member.span
+                            (Printf.sprintf
+                               "this project asks for Jasmin `%s`, and this \
+                                server uses Jasmin %s"
+                               constraint_ version);
+                          project)
+                  | other ->
+                      error member.span
+                        (Printf.sprintf
+                           "`jasmin` takes a version constraint as a string, \
+                            not %s"
+                           (Jsonc.kind other));
+                      project)
+              | "entry" -> { project with entries = entries member }
+              | "dependencies" ->
+                  { project with dependencies = dependencies member }
+              | unknown ->
+                  error key_span
+                    (Printf.sprintf "unknown field `%s`. The fields are %s"
+                       unknown
+                       (quoted ~last:"and" fields));
+                  project))
+          empty members
+    | Ok (Some value) ->
+        error value.span
+          (Printf.sprintf "a project file holds one object, not %s"
+             (Jsonc.kind value.value));
+        empty
+  in
+  { path; text = body; bom; project; problems = List.rev !problems }
+
 let unreadable path exn =
   {
     path = Some path;
@@ -114,191 +435,12 @@ let unreadable path exn =
       [
         {
           span = blank_span;
-          message = "cannot be read: " ^ Printexc.to_string exn;
+          message = "the server can't read this file: " ^ Printexc.to_string exn;
+          severity = Jide_lang.Diagnostic.Error;
         };
       ];
   }
 
-(* One [key = value] line applied to [project]. [complain] takes the bytes the
-   problem is at and the message; a key this version cannot use leaves the
-   project as it was and complains, and the rest of the file is still read. *)
-let apply_key ~directory ~on_disk ~complain ~set_once ~line ~key ~key_span
-    ~value ~value_span project =
-  (* A path an [include] names has to be a directory and an entry has to be
-     there. Both questions are asked only when the text came from a named
-     file: a relative path means nothing without the directory that holds it,
-     and guessing one would resolve against the process's working directory,
-     which has nothing to do with the project. *)
-  let exists path = Sys.file_exists path in
-  match key with
-  | "arch" -> (
-      if not (set_once ~key ~line key_span) then project
-      else
-        match Jide_jasmin.Adapter.arch_of_string value with
-        | Some arch -> { project with arch = Some arch }
-        | None ->
-            complain value_span
-              (Printf.sprintf "unknown architecture: %s (known: %s)" value
-                 (quoted arch_names));
-            project)
-  | "call_conv" -> (
-      if not (set_once ~key ~line key_span) then project
-      else
-        match Jide_jasmin.Adapter.call_conv_of_string value with
-        | Some call_conv -> { project with call_conv = Some call_conv }
-        | None ->
-            complain value_span
-              (Printf.sprintf "unknown calling convention: %s (known: %s)" value
-                 (quoted call_conv_names));
-            project)
-  | "include" -> (
-      (* The value holds a second [=]: the first one on the line separates the
-         key from the value, and the first one of the value separates the name
-         from the path. A value with no second [=] is one mistake, reported
-         once, and with the message for a malformed line: a value that has to
-         hold a [key = value] pair of its own and does not is missing the very
-         thing that message names. An [include] accumulates, so writing it
-         twice binds two names in the order the file gives them. *)
-      match String.index_opt value '=' with
-      | None ->
-          complain value_span "expected key = value";
-          project
-      | Some index ->
-          let name_start, name_stop = trim value 0 index in
-          let path_start, path_stop =
-            trim value (index + 1) (String.length value)
-          in
-          if name_start >= name_stop || path_start >= path_stop then (
-            complain value_span "expected key = value";
-            project)
-          else
-            let name = String.sub value name_start (name_stop - name_start) in
-            let path = String.sub value path_start (path_stop - path_start) in
-            let resolved = resolve ~directory path in
-            if on_disk && not (exists resolved && Sys.is_directory resolved)
-            then (
-              complain value_span
-                (Printf.sprintf "include %s is not a directory" name);
-              project)
-            else { project with idirs = project.idirs @ [ (name, resolved) ] })
-  | "entry" ->
-      if not (set_once ~key ~line key_span) then project
-      else
-        let resolved = resolve ~directory value in
-        if on_disk && not (exists resolved) then (
-          complain value_span "the entry file does not exist";
-          project)
-        else { project with entries = project.entries @ [ resolved ] }
-  | unknown ->
-      complain key_span (Printf.sprintf "unknown key: %s" unknown);
-      project
-
-let parse ?path text =
-  let bom, body = strip_bom text in
-  let problems = ref [] in
-  (* Every span is a byte range of the file, so the bytes a byte-order mark
-     took from the front are put back for the reader. *)
-  let complain span message =
-    problems := { span = Jide_lang.Span.shift span bom; message } :: !problems
-  in
-  let span_of start stop =
-    Jide_lang.Span.make ~start_byte:start ~end_byte:stop
-  in
-  let directory =
-    match path with Some path -> Some (Filename.dirname path) | None -> None
-  in
-  let on_disk = Option.is_some path in
-  let project = ref empty in
-  (* The keys before the first header belong to [jasmin], because that section
-     is optional. A header this version does not read stops the reading until
-     the next header, so an unknown section is one problem and not one per key
-     inside it. *)
-  let reading = ref true in
-  (* The single-valued keys already given, with the line each was first on.
-     Only [include] accumulates: a key written twice would silently lose one
-     of its two values, which is the failure mode unknown keys are refused
-     for. *)
-  let given = ref [] in
-  let set_once ~key ~line span =
-    match List.assoc_opt key !given with
-    | Some first ->
-        complain span
-          (Printf.sprintf "%s is given twice (line %d, then line %d)" key first
-             line);
-        false
-    | None ->
-        given := (key, line) :: !given;
-        true
-  in
-  List.iteri
-    (fun index bounds ->
-      let line = index + 1 in
-      let start, stop = trim body (fst bounds) (snd bounds) in
-      if start < stop then
-        let line_span = span_of start stop in
-        match body.[start] with
-        (* A comment is a whole line: a line whose first non-blank character
-           is [#] or [;]. A [#] inside a value is part of the value, which is
-           what keeps a path holding one usable, so there is no trailing
-           comment. *)
-        | '#' | ';' -> ()
-        | '[' ->
-            if body.[stop - 1] <> ']' then (
-              complain line_span "the section name is not closed with ]";
-              reading := false)
-            else
-              let name_start, name_stop = trim body (start + 1) (stop - 1) in
-              if name_start >= name_stop then (
-                complain line_span "a section header needs a name";
-                reading := false)
-              else
-                let name =
-                  String.sub body name_start (name_stop - name_start)
-                in
-                if String.equal name "jasmin" then reading := true
-                else (
-                  complain
-                    (span_of name_start name_stop)
-                    (Printf.sprintf
-                       "unknown section: %s (only [jasmin] is read)" name);
-                  reading := false)
-        | _ -> (
-            let equals =
-              match String.index_from_opt body start '=' with
-              | Some index when index < stop -> Some index
-              | _ -> None
-            in
-            match equals with
-            | None -> complain line_span "expected key = value"
-            | Some index ->
-                let key_start, key_stop = trim body start index in
-                let value_start, value_stop = trim body (index + 1) stop in
-                if key_start >= key_stop then
-                  complain line_span "expected key = value"
-                else if not !reading then ()
-                else
-                  let key = String.sub body key_start (key_stop - key_start) in
-                  let key_span = span_of key_start key_stop in
-                  if value_start >= value_stop then
-                    complain line_span (Printf.sprintf "%s needs a value" key)
-                  else
-                    let value =
-                      String.sub body value_start (value_stop - value_start)
-                    in
-                    project :=
-                      apply_key ~directory ~on_disk ~complain ~set_once ~line
-                        ~key ~key_span ~value
-                        ~value_span:(span_of value_start value_stop)
-                        !project))
-    (line_bounds body);
-  { path; text = body; bom; project = !project; problems = List.rev !problems }
-
-(* A file that is not there is the ordinary case: the defaults apply and
-   nothing is wrong. [In_channel.with_open_bin] raises [Sys_error] for that
-   case and for every other read failure, so the two are told apart before the
-   read, with [Sys.file_exists]. A file removed between the two calls is
-   reported as unreadable, which is the honest answer: it was there when the
-   project was looked for. *)
 let load path =
   if not (Sys.file_exists path) then absent
   else
@@ -309,15 +451,12 @@ let load path =
         | exception exn -> unreadable path exn)
     | exception exn -> unreadable path exn
 
-(* The project a directory is analysed under: the first file at it or above
-   it. A directory with no such file above it is the ordinary case: the
-   defaults apply and nothing is reported. *)
 let load_above directory =
   match find_above directory with Some path -> load path | None -> absent
 
-let diagnostics ~uri (loaded : loaded) =
+let diagnostics ~uri:_ (loaded : loaded) =
   List.map
     (fun (problem : problem) ->
-      Jide_lang.Diagnostic.make ~code:"project"
-        ~severity:Jide_lang.Diagnostic.Error problem.span problem.message)
+      Jide_lang.Diagnostic.make ~code:"project" ~severity:problem.severity
+        problem.span problem.message)
     loaded.problems

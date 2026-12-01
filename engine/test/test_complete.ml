@@ -291,10 +291,14 @@ let test_intrinsics_after_a_hash () =
       let arm =
         complete_at ~arch:Jide_jasmin.Arch.Arm_m4 (resolved, index) ~byte
       in
-      check "intrinsics: the x86-64 list is the compiler's 167 names"
-        (List.length (labels x86) = 167);
-      check "intrinsics: the arm-m4 list is the compiler's 72 names"
-        (List.length (labels arm) = 72);
+      check "intrinsics: the x86-64 list is every spelling of its table"
+        (List.length (labels x86) = 676);
+      check "intrinsics: the arm-m4 list is every spelling of its table"
+        (List.length (labels arm) = 200);
+      check "intrinsics: a sized spelling is offered"
+        (has_label x86 "VPADD_8u32" && has_label arm "ADDScc");
+      check "intrinsics: the typing forms are offered"
+        (has_label x86 "spill" && has_label arm "declassify");
       check "intrinsics: AESDEC is an x86-64 intrinsic" (has_label x86 "AESDEC");
       check "intrinsics: AESDEC is not an arm-m4 intrinsic"
         (no_label arm "AESDEC");
@@ -611,7 +615,52 @@ let test_a_required_file_and_a_partial_call () =
       check "partial: the argument after the comma is active"
         (signature.active = 1)
 
+(* The snapshot is older than the text: the client typed after the last
+   check. The word comes from the text as it is now, and the scope from the
+   snapshot at the same place. In [branch] the user has typed a new line
+   [  ou] above [return out;]; in [main] an unfinished call. *)
+let test_a_text_newer_than_the_snapshot () =
+  let file = "/work/basic.jazz" in
+  let resolved = resolve file basic in
+  let index = index_of resolved file in
+  let anchor = "  return out;" in
+  let typed = "  ou" in
+  let now =
+    let at = Option.get (byte_of basic anchor) in
+    String.sub basic 0 at ^ typed ^ "\n"
+    ^ String.sub basic at (String.length basic - at)
+  in
+  let byte = Option.get (byte_of now (typed ^ "\n")) + String.length typed in
+  let completion =
+    Jide_engine.Complete.completion ~text:now ~arch:Jide_jasmin.Arch.X86_64
+      ~index ~resolve:resolved ~byte ()
+  in
+  check "newer text: the word is read from the text as it is now"
+    (String.equal completion.Jide_engine.Complete.prefix "ou");
+  check "newer text: the local of that function is offered"
+    (labels completion = [ "out" ]);
+  let signature =
+    let written = "  x = add(counter, 1);" and typed = "  x = add(counter, " in
+    let at = Option.get (byte_of basic written) in
+    let now =
+      String.sub basic 0 at ^ typed
+      ^ String.sub basic
+          (at + String.length written)
+          (String.length basic - at - String.length written)
+    in
+    Jide_engine.Complete.signature_help ~text:now ~facts:basic_facts
+      ~arch:Jide_jasmin.Arch.X86_64 ~index ~resolve:resolved
+      ~byte:(at + String.length typed)
+      ()
+  in
+  check "newer text: signature help finds the call in the text as it is now"
+    (match signature with
+    | Some signature ->
+        signature.active = 1 && String.equal signature.callee "add"
+    | None -> false)
+
 let () =
+  test_a_text_newer_than_the_snapshot ();
   test_intrinsics_after_a_hash ();
   test_completion_in_a_function_body ();
   test_block_scope ();

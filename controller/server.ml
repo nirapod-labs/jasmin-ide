@@ -584,8 +584,12 @@ let uri_of_text_document (text_document : Lsp.Types.TextDocumentIdentifier.t) =
 (* One editing request about an open document: the packets that publish the
    check it forced, then the one reply. A document the server does not hold
    is not checked: there is nothing to check, and the answer is the empty
-   one. *)
-let editing_answer t (request : Jsonrpc.Request.t) ~feature ~uri ~empty answer =
+   one. With [~snapshot:true] a document that has a snapshot is not checked
+   either. Completion and signature help come every keystroke, and a check of
+   a file inside a large entry takes hundreds of milliseconds, so they answer
+   from the last check and leave the next one to the debounce. *)
+let editing_answer ?(snapshot = false) t (request : Jsonrpc.Request.t) ~feature
+    ~uri ~empty answer =
   match Jide_engine.Engine.document t.engine ~uri with
   | None ->
       t.log (feature ^ ": no open document " ^ uri ^ ", so the answer is empty");
@@ -596,14 +600,18 @@ let editing_answer t (request : Jsonrpc.Request.t) ~feature ~uri ~empty answer =
          left, so [checks @ [ reply_editing request (answer document) ]]
          would build the answer first and publish diagnostics for a text the
          answer never saw. *)
-      let checks = ensure_checked t ~uri in
+      let checks =
+        if snapshot && Jide_engine.Engine.snapshot t.engine ~uri <> None then []
+        else ensure_checked t ~uri
+      in
       let reply = reply_editing request (answer document) in
       checks @ [ reply ]
 
 (* The same, for the requests that name a position. The document's line
    index clamps a position past the end of the file to the end of the file,
    so only a position that cannot exist at all is refused. *)
-let editing_answer_at_position t (request : Jsonrpc.Request.t) ~feature ~uri
+let editing_answer_at_position ?snapshot ?(on_name = false) t
+    (request : Jsonrpc.Request.t) ~feature ~uri
     ~(position : Lsp.Types.Position.t) ~empty answer =
   if position.line < 0 || position.character < 0 then
     [
@@ -612,18 +620,22 @@ let editing_answer_at_position t (request : Jsonrpc.Request.t) ~feature ~uri
         "position.line and position.character must not be negative";
     ]
   else
-    editing_answer t request ~feature ~uri ~empty (fun document ->
+    editing_answer ?snapshot t request ~feature ~uri ~empty (fun document ->
+        let position =
+          Jide_lang.Position.make ~line:position.line
+            ~character:position.character
+        in
         let byte =
-          Jide_engine.Document.byte_of_position document
-            (Jide_lang.Position.make ~line:position.line
-               ~character:position.character)
+          if on_name then
+            Jide_engine.Document.name_byte_of_position document position
+          else Jide_engine.Document.byte_of_position document position
         in
         answer document byte)
 
 let answer_completion t (request : Jsonrpc.Request.t)
     (params : Lsp.Types.CompletionParams.t) =
   let uri = uri_of_text_document params.textDocument in
-  editing_answer_at_position t request ~feature:"completion" ~uri
+  editing_answer_at_position ~snapshot:true t request ~feature:"completion" ~uri
     ~position:params.position ~empty:(Answer `Null) (fun _document byte ->
       match Features.completion t.features ~uri ~byte with
       | None ->
@@ -639,8 +651,8 @@ let answer_completion t (request : Jsonrpc.Request.t)
 let answer_signature_help t (request : Jsonrpc.Request.t)
     (params : Lsp.Types.SignatureHelpParams.t) =
   let uri = uri_of_text_document params.textDocument in
-  editing_answer_at_position t request ~feature:"signature help" ~uri
-    ~position:params.position ~empty:(Answer `Null) (fun _document byte ->
+  editing_answer_at_position ~snapshot:true t request ~feature:"signature help"
+    ~uri ~position:params.position ~empty:(Answer `Null) (fun _document byte ->
       match Features.signature_help t.features ~uri ~byte with
       | Some help when help.Jide_engine.Types.signatures <> [] ->
           Answer (Json_conv.signature_help_json help)
@@ -649,8 +661,8 @@ let answer_signature_help t (request : Jsonrpc.Request.t)
 let answer_prepare_rename t (request : Jsonrpc.Request.t)
     (params : Lsp.Types.PrepareRenameParams.t) =
   let uri = uri_of_text_document params.textDocument in
-  editing_answer_at_position t request ~feature:"prepare rename" ~uri
-    ~position:params.position ~empty:(Answer `Null) (fun document byte ->
+  editing_answer_at_position ~on_name:true t request ~feature:"prepare rename"
+    ~uri ~position:params.position ~empty:(Answer `Null) (fun document byte ->
       match Features.prepare_rename t.features ~uri ~byte with
       | Some (Ok span) ->
           Answer
@@ -671,7 +683,7 @@ let answer_rename t (request : Jsonrpc.Request.t)
         "rename: newName must be one name, with nothing blank in it";
     ]
   else
-    editing_answer_at_position t request ~feature:"rename" ~uri
+    editing_answer_at_position ~on_name:true t request ~feature:"rename" ~uri
       ~position:params.position
       ~empty:(Refused ("rename: the document is not open: " ^ uri))
       (fun _document byte ->
@@ -701,8 +713,8 @@ let answer_workspace_symbol t (request : Jsonrpc.Request.t)
 let answer_document_highlight t (request : Jsonrpc.Request.t)
     (params : Lsp.Types.DocumentHighlightParams.t) =
   let uri = uri_of_text_document params.textDocument in
-  editing_answer_at_position t request ~feature:"document highlight" ~uri
-    ~position:params.position
+  editing_answer_at_position ~on_name:true t request
+    ~feature:"document highlight" ~uri ~position:params.position
     ~empty:(Answer (`List []))
     (fun document byte ->
       match Features.highlights t.features ~uri ~byte with

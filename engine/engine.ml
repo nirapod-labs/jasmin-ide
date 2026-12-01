@@ -25,7 +25,7 @@ type checker =
    the same way it replaces the check. *)
 type context_stage =
   entries:string list ->
-  idirs:(string * string) list ->
+  idirs:(string -> (string * string) list) ->
   read:(string -> string option) ->
   string ->
   Context.t
@@ -67,6 +67,9 @@ type analysis = {
 type t = {
   documents : (string, Document.t) Hashtbl.t;
   analyses : (string, analysis) Hashtbl.t;
+  parsed_snapshots : (string, snapshot) Hashtbl.t;
+      (* The snapshot of the last analysis whose text parsed without an
+         error, for each document. *)
   resolutions : (string, Resolve.t) Hashtbl.t;
       (* The resolution of an entry file, found by that file's normalised
          path. A resolution is what the navigation answers read, and building
@@ -88,6 +91,17 @@ type t = {
   discovered : (string, string list) Hashtbl.t;
       (* The entries found under a directory the search is bounded by, keyed
          by that directory. [set_root] drops them with the root. *)
+  folder_lists : (string, string list) Hashtbl.t;
+      (* The folders under each project root, keyed by the root. Inference
+         picks the folder of a [from NAME] from them. [set_root] drops
+         them. *)
+  inferred : (string, Infer.t) Hashtbl.t;
+      (* What inference found for each entry, keyed by its normalised path.
+         It depends on the text of the entry and of the files it requires, so
+         [forget_resolutions] drops it. *)
+  contexts : (string, Context.t) Hashtbl.t;
+      (* The context of each file. [forget_resolutions] drops it with the
+         inferred settings it was walked with. *)
   check : checker;
   context_stage : context_stage;
   mutable analysis_count : int;
@@ -109,6 +123,7 @@ let create ?(check = adapter_check) ?(context = Context.of_file) () =
   {
     documents = Hashtbl.create 16;
     analyses = Hashtbl.create 16;
+    parsed_snapshots = Hashtbl.create 16;
     resolutions = Hashtbl.create 16;
     parsed = Resolve.cache ();
     root = None;
@@ -117,6 +132,9 @@ let create ?(check = adapter_check) ?(context = Context.of_file) () =
     projects = Hashtbl.create 16;
     context_entry = None;
     discovered = Hashtbl.create 4;
+    folder_lists = Hashtbl.create 4;
+    inferred = Hashtbl.create 16;
+    contexts = Hashtbl.create 16;
     check;
     context_stage = context;
     analysis_count = 0;
@@ -128,26 +146,18 @@ let create ?(check = adapter_check) ?(context = Context.of_file) () =
 
    A resolution is built from the same two, and from the text of every file
    it reads, so it is dropped with them. *)
-let forget_resolutions t = Hashtbl.reset t.resolutions
-let forget_analyses t = Hashtbl.reset t.analyses
+let forget_resolutions t =
+  Hashtbl.reset t.resolutions;
+  Hashtbl.reset t.inferred;
+  Hashtbl.reset t.contexts
 
-(* The project file fills what it sets and leaves the base in place. A value
-   the adapter does not know never becomes a setting: [Project] stores the
-   validated ones only and reports the rest. A file that names no include path
-   keeps the base's list, so a setting that names one is not lost when a
-   project file happens to name none. *)
-let settings_of_project ~(base : settings) (loaded : Project.loaded) =
-  let project = loaded.Project.project in
-  {
-    arch = Option.value ~default:base.arch project.Project.arch;
-    call_conv = Option.value ~default:base.call_conv project.Project.call_conv;
-    idirs = (if project.Project.idirs = [] then base.idirs else project.idirs);
-  }
+let forget_analyses t =
+  Hashtbl.reset t.analyses;
+  Hashtbl.reset t.parsed_snapshots
 
-(* The project a directory is under: the first [jasmin.project] at it or above
-   it, read once per directory, because a check that walked the filesystem for
-   every document would ask the same questions again for every document of one
-   directory. *)
+(* The project a directory is under: the first [jasmin.json] at it or above
+   it. Each directory is read once, so the documents of one directory don't
+   walk the filesystem again. *)
 let project_above t directory =
   match Hashtbl.find_opt t.projects directory with
   | Some loaded -> loaded
@@ -164,21 +174,9 @@ let project_of t (document : Document.t) =
   | None -> Option.value ~default:Project.absent t.project
   | Some path -> project_above t (Filename.dirname path)
 
-(* The settings one document is checked under: the base first, then the
-   nearest project file above the document. The named include paths of the
-   [JASMINPATH] environment variable come after the ones those give, as the
-   compiler binds them after its [-I] options, so the check, the context walk
-   and the resolver all read a [from NAME require] the same way. *)
-let settings_for t (document : Document.t) =
-  let settings = settings_of_project ~base:t.base (project_of t document) in
-  { settings with idirs = Jide_jasmin.Adapter.with_jasmin_path settings.idirs }
-
-(* The settings a document with the root's own project above it would get, so
-   a caller that is not looking at one document may ask what the workspace is
-   set up as. *)
-let settings t =
-  settings_of_project ~base:t.base
-    (Option.value ~default:Project.absent t.project)
+(* The base settings. Each document's settings depend on its entry, so a
+   caller that isn't looking at one document gets these. *)
+let settings t = t.base
 
 let set_settings t settings =
   if t.base <> settings then (
@@ -210,6 +208,7 @@ let project_diagnostics t =
 let set_root t root =
   t.root <- root;
   Hashtbl.reset t.discovered;
+  Hashtbl.reset t.folder_lists;
   Hashtbl.reset t.projects;
   forget_resolutions t;
   forget_analyses t;
@@ -319,6 +318,7 @@ let change_document t ~uri ~version ~text =
 
 let close_document t ~uri =
   Hashtbl.reset t.resolutions;
+  Hashtbl.remove t.parsed_snapshots (key_of uri);
   Hashtbl.remove t.documents (key_of uri)
 
 let document t ~uri =
@@ -368,6 +368,19 @@ let snapshot t ~uri =
   Option.map
     (fun (analysis : analysis) -> analysis.snapshot)
     (Hashtbl.find_opt t.analyses (key_of uri))
+
+let parsed_snapshot t ~uri =
+  match Hashtbl.find_opt t.analyses (key_of uri) with
+  | Some analysis
+    when List.exists
+           (fun (diagnostic : Jide_lang.Diagnostic.t) ->
+             diagnostic.code = Some "parse")
+           analysis.diagnostics -> (
+      match Hashtbl.find_opt t.parsed_snapshots (key_of uri) with
+      | Some snapshot -> Some snapshot
+      | None -> Some analysis.snapshot)
+  | Some analysis -> Some analysis.snapshot
+  | None -> None
 
 let context t ~uri =
   Option.map (fun (analysis : analysis) -> analysis.context) (analysis t ~uri)
@@ -558,6 +571,100 @@ let read_file t path =
       | Ok text -> Some text
       | Error _ -> None)
 
+(* The folder inference searches for a document. It is the project root when
+   a project file holds the document, else the workspace root, else the
+   document's own folder. *)
+let search_root t (document : Document.t) file =
+  let loaded = project_of t document in
+  let project = Option.map Filename.dirname loaded.Project.path in
+  match Context.search_root ?workspace:t.root ?project file with
+  | Some root -> Context.absolute root
+  | None -> Filename.dirname (Context.absolute file)
+
+let folders_under t root =
+  match Hashtbl.find_opt t.folder_lists root with
+  | Some folders -> folders
+  | None ->
+      let folders = Infer.folders root in
+      Hashtbl.replace t.folder_lists root folders;
+      folders
+
+(* The architecture and bindings of an entry. The project's dependencies bind
+   first, and a project that names none keeps the base's bindings.
+   [JASMINPATH] binds after them, as the compiler binds it after its [-I]
+   options. Inference adds only the names left unbound. *)
+let inferred_for t (document : Document.t) ~root entry =
+  let key = Index.normalise entry in
+  match Hashtbl.find_opt t.inferred key with
+  | Some inferred -> inferred
+  | None ->
+      let project = (project_of t document).Project.project in
+      let fixed arch =
+        let own = Project.idirs project ~arch in
+        Jide_jasmin.Adapter.with_jasmin_path
+          (if own = [] then t.base.idirs else own)
+      in
+      let inferred =
+        Infer.entry ~root ~folders:(folders_under t root) ~fixed
+          ~default:t.base.arch ~read:(read_file t) key
+      in
+      Hashtbl.replace t.inferred key inferred;
+      inferred
+
+(* The context of a document's file. The walk follows each entry's own
+   bindings. *)
+let context_for t (document : Document.t) file =
+  let key = Index.normalise file in
+  match Hashtbl.find_opt t.contexts key with
+  | Some context -> context
+  | None ->
+      let root = search_root t document file in
+      let context =
+        t.context_stage ~entries:(entries t document)
+          ~idirs:(fun entry -> (inferred_for t document ~root entry).idirs)
+          ~read:(read_file t) file
+      in
+      Hashtbl.replace t.contexts key context;
+      context
+
+(* A document takes the settings of the entry it is checked in. A document
+   that no entry requires is its own entry. When the context stage fails, the
+   document counts as alone here, and [context_of] reports the failure. *)
+let settings_for t (document : Document.t) =
+  match Document.path document with
+  | None ->
+      { t.base with idirs = Jide_jasmin.Adapter.with_jasmin_path t.base.idirs }
+  | Some file ->
+      let root = search_root t document file in
+      let entry =
+        match context_for t document file with
+        | context -> Option.value ~default:file (Context.entry context)
+        | exception _ -> file
+      in
+      let inferred = inferred_for t document ~root entry in
+      {
+        arch = inferred.Infer.arch;
+        call_conv = t.base.call_conv;
+        idirs = inferred.Infer.idirs;
+      }
+
+(* What inference found for the entry a document is checked in, for a hover
+   or a status line. *)
+let inferred t ~uri =
+  match Hashtbl.find_opt t.documents (key_of uri) with
+  | None -> None
+  | Some document -> (
+      match Document.path document with
+      | None -> None
+      | Some file ->
+          let root = search_root t document file in
+          let entry =
+            match context_for t document file with
+            | context -> Option.value ~default:file (Context.entry context)
+            | exception _ -> file
+          in
+          Some (entry, inferred_for t document ~root entry))
+
 (* The resolution of a document: the entry file and every file it requires,
    each parsed and walked, with what every name in them stands for. It is what
    the four navigation answers read, and building it parses the whole project
@@ -627,9 +734,7 @@ let alone_context (document : Document.t) =
 let context_of t (document : Document.t) =
   match Document.path document with
   | None -> alone_context document
-  | Some path ->
-      t.context_stage ~entries:(entries t document)
-        ~idirs:(settings_for t document).idirs ~read:(read_file t) path
+  | Some path -> context_for t document path
 
 (* The snapshot of a text that yielded nothing to index. It stands for
    "analysed, and nothing came of it", which is what a document over
@@ -779,5 +884,12 @@ let check t ~uri =
       | _ ->
           let analysis = analyse t ~uri document key in
           Hashtbl.replace t.analyses (key_of uri) analysis;
+          if
+            not
+              (List.exists
+                 (fun (diagnostic : Jide_lang.Diagnostic.t) ->
+                   diagnostic.code = Some "parse")
+                 analysis.diagnostics)
+          then Hashtbl.replace t.parsed_snapshots (key_of uri) analysis.snapshot;
           t.analysis_count <- t.analysis_count + 1;
           Some analysis)
