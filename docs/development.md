@@ -1,190 +1,148 @@
 # Development
 
-How to build the tree, run its tests, and compare the server with the Jasmin
-compiler over a corpus. Every command runs from the repository root.
+Run every command from the repository root.
 
-## Building
+## Setup
 
-You need opam, and for the extensions pnpm and a Rust toolchain with the
-`wasm32-wasip2` target.
+You need opam. The editor extensions also need Node.js with pnpm, and rustup
+with the `wasm32-wasip2` target.
 
-```
+```sh
 opam switch create jasmin-ide --empty
 make deps
 make build
 ```
 
-`make deps` installs `jasmin-lsp.opam.locked`, which names the compiler too,
-and then `vendor/requirements.opam`, into the switch `OPAM_SWITCH`
-(`jasmin-ide` by default). `make build` first runs `vendor/fetch.sh`, which
-downloads the Jasmin release pinned in `vendor/jasmin.lock`, checks its
-SHA-256 and copies the library into `vendor/jasmin/`. That directory isn't
-committed. A second run finds it assembled and does nothing.
+`make deps` installs `jasmin-lsp.opam.locked` and `vendor/requirements.opam`
+into the `jasmin-ide` switch. Set `OPAM_SWITCH` to use another. `make build`
+fetches the Jasmin release pinned in `vendor/jasmin.lock`, checks its SHA-256
+and assembles the library in `vendor/jasmin/`, which git ignores.
 
-The server lands in `_build/default/lsp-server/native/main.exe`, and under
-its public name in `_build/install/default/bin/jasmin-lsp`.
+The server lands at `_build/install/default/bin/jasmin-lsp`.
 
-## Testing
+## Tests
 
-```
-make test     # every test in the tree
-make fmt      # the formatting check; dune build @fmt --auto-promote fixes it
-make ci       # everything below, in order
-```
+| Command | Runs |
+|---|---|
+| `make test` | every unit and cram test, cram tests included even when dune would replay them |
+| `make fmt` | the format check. `dune fmt` fixes the files |
+| `make ci` | every step CI runs, in order, stopping at the first failure |
+| `make context CORPUS=<dir>` | the `.jinc` context tests over a formosa-libjade checkout |
 
-`make test` reruns every test, including the cram tests dune would otherwise
-replay from `_build` (it gives them a new `JIDE_TEST_RUN`). The context tests
-under `test/context/` run only when `JASMIN_CONTEXT_CORPUS` names a checkout
-of [formosa-libjade](https://github.com/formosa-crypto/formosa-libjade).
-`make context CORPUS=<checkout>` runs just those.
+Some steps need an input from outside the tree. Without it they print a skip,
+and with `STRICT=1`, as in CI, they fail instead.
 
-`make ci` runs `version-check`, `build`, `bench-build`, `fmt`, `test`,
-`oracle`, `editor-code`, `editor-vscode`, `editor-zed`, `zed-queries` and
-`workflows`, and stops at the first failure. Three steps print a skip when
-their input isn't set: `oracle` without `JASMINC`, `editor-code` without
-`JASMIN_TM_CORPUS` (a Jasmin release tree for the TextMate corpus check) and
-`zed-queries` without `JASMIN_GRAMMAR_DIR` (a `tree-sitter-jasmin` checkout).
-`editor-vscode` downloads a VS Code build and never skips, unless
-`JASMIN_ALLOWED_SKIPS=editor-vscode` says so. With `STRICT=1`, which CI
-sets, a missing input fails the step instead of skipping it, and
-`make workflows` fails when actionlint or zizmor is not installed.
+| Variable | Needed by | Points at |
+|---|---|---|
+| `CORPUS` | the comparisons below | `compiler/tests` of the pinned Jasmin release |
+| `JASMINC` | `oracle` and most comparisons | `jasminc` of that release |
+| `JASMIN_TM_CORPUS` | `editor-code` | a Jasmin release tree, for the TextMate grammar |
+| `JASMIN_GRAMMAR_DIR` | `zed-queries` | `tree-sitter-jasmin` at the commit `editor/zed/extension.toml` pins |
+| `JASMIN_CONTEXT_CORPUS` | `test/context/` | a formosa-libjade checkout |
+| `JASMIN_LSP` | `editor-vscode` | the server the VS Code window test starts |
+
+`scripts/ci-corpus.sh <dir>` clones the pinned release, and
+`scripts/ci-jasminc.sh <dir>` builds its `jasminc` into `<dir>/jasminc/bin`.
+`editor-vscode` downloads VS Code and never skips, unless
+`JASMIN_ALLOWED_SKIPS=editor-vscode` allows it.
 
 ## Comparing with the compiler
 
-The compiler is the specification. These targets compare the server with it
-over a corpus that isn't in this repository, usually the `compiler/tests`
-directory of the Jasmin release the server is built against (a release root
-works too). Each target prints a skip when a variable it needs is empty, and
-fails when one is set but wrong.
+The compiler is the specification. A difference from `jasminc` is a bug here
+until shown otherwise. Each target below compares the server with the compiler
+over `CORPUS`.
 
 | Target | Needs | Compares |
 |---|---|---|
-| `parity` | `CORPUS`, `JASMINC` | the verdict and first error of `jasmin-lsp check` with `jasminc -until_cstexp`, for every file on every architecture its path names |
-| `parity-tree` | `CORPUS`, `JASMIN2TEX` | the parse tree of the server's driver with the compiler's, and its printing with the release's `jasmin2tex` |
-| `parity-uses` | `CORPUS` | the declaration every typed variable use resolves to with the one the compiler's typing names |
-| `parity-mutants` | `CORPUS`, `JASMINC` | the first error on one-token mutants of every file; `test/parity/compiler-defects.tsv` lists the mutants on which the compiler itself is wrong |
-| `calls` | `CORPUS` | that every typed call has exactly one reference to its callee |
-| `completion-scope` | `CORPUS`, `JASMINC` | completion with the resolver's scope, and after `#` with `jasminc -help-intrinsics` |
-| `intrinsics` | `JASMINC` | the server's intrinsic table with the compiler's list |
-| `intrinsic-arity` | `CORPUS`, `JASMINC` | signature help for every intrinsic with the compiler's argument counts |
-| `rename` | `CORPUS`, `JASMINC` | rename and rename back, with the compiler's verdict before and after |
-| `retype` | `CORPUS` | completion and signature help while a name or an argument list is deleted and typed back one character at a time, with and without a check between keystrokes |
-| `mutation` | `CORPUS` | recovery on mutated files: no hang, the outline away from the edit, at most two errors |
+| `parity` | `JASMINC` | verdict and first error of `jasmin-lsp check` and `jasminc -until_cstexp`, on every architecture a path names |
+| `parity-tree` | `JASMIN2TEX` | the parse tree, and its printing against the release's `jasmin2tex` |
+| `parity-uses` | | the declaration each typed variable use resolves to |
+| `parity-mutants` | `JASMINC` | the first error on one-token mutants. `test/parity/compiler-defects.tsv` lists mutants the compiler gets wrong |
+| `calls` | | one reference per typed call |
+| `completion-scope` | `JASMINC` | completion against the resolver's scope, and after `#` against `jasminc -help-intrinsics` |
+| `intrinsics` | `JASMINC` | the intrinsic table against the compiler's list |
+| `intrinsic-arity` | `JASMINC` | signature help against the compiler's argument counts |
+| `rename` | `JASMINC` | rename and rename back, with the compiler's verdict on both sides |
+| `retype` | | completion and signature help while names and argument lists are deleted and typed back |
+| `mutation` | | recovery on mutated files: no hang, a stable outline, at most two errors |
 
-For example:
-
-```
+```sh
 make parity CORPUS=~/src/jasmin/compiler/tests JASMINC=$(command -v jasminc)
 ```
 
-`CHECKS` names a list of checks (label, path, architecture, tab separated) to
-use instead of walking the corpus, for `parity`, `parity-tree` and
-`parity-uses`. The programs behind the targets live in `test/parity/`,
-`test/intrinsic/`, `test/editing/` and `test/mutation/`, and each prints its
-usage with `--help`. Without `--jasminc`, `parity.exe` compares with the release's own
-`negative.expected`, which records whole compilations, so it reports the
-cases a later pass rejects as differences.
+`CHECKS` replaces the corpus walk of `parity`, `parity-tree` and `parity-uses`
+with a list of checks, one per line: label, path and architecture, separated
+by tabs. The programs live in `test/parity/`, `test/intrinsic/`,
+`test/editing/` and `test/mutation/`, and each prints its usage with `--help`.
 
-Each comparison has a negative control that plants a defect and must fail.
-`make test` runs them all against small corpora the tests write. Some also run
-during the corpus run itself: `parity-uses` and `intrinsic-arity` fail unless
-their planted control is caught, `rename_trip.exe --plant skip` is the
-rename control, and `retype.exe` runs its planted defects in the server's
-answers before every corpus run.
+Every comparison has a negative control that plants a defect and must fail.
+`make test` runs the controls over small corpora the tests write.
 
 ## Fuzzing and benchmarks
 
-`make fuzz` runs both fuzzing surfaces for `FUZZ_SECONDS` (120) with
-`FUZZ_SEED` (1), over generated text and, with `CORPUS`, over that corpus
-too. A failure prints the seed and case that replay it.
+`make fuzz` runs both fuzzers for `FUZZ_SECONDS` (default 120) with
+`FUZZ_SEED` (default 1), over generated text and over `CORPUS` when set. A
+failure prints the seed and case that replay it.
 
-`make bench CORPUS=<tests directory>` measures the latency of a whole check,
-a keystroke and a request on the largest files. Numbers are worth something
-only on an idle machine, so `bench/run.sh` refuses to start while a build
-runs and asks for `JASMIN_BENCH_NO_WINDOW=1` when no timing window is held.
+`make bench CORPUS=<dir>` times a whole check, a keystroke and a request on the
+largest files. Timings mean something only on an idle machine, so
+`bench/run.sh` refuses to start while a build runs.
 
 ## Continuous integration
 
-Four workflows in `.github/workflows/` run the same `make` targets as this
-page. CI sets `STRICT=1`, so a step that would skip fails instead.
-
-| Workflow | Runs | Does |
+| Workflow | Trigger | Runs |
 |---|---|---|
-| `build.yml` | on a push to `main` and on every pull request | the jobs in the next table |
-| `nightly.yml` | every day at 03:00 UTC | every corpus comparison, the context corpus, 30 minutes of fuzzing and a dry run of the release build |
-| `edge.yml` | Mondays at 04:00 UTC | the server against upstream Jasmin `main`, as the next section describes |
-| `release.yml` | on a `v*` tag | the release, as `docs/release.md` describes |
+| `build.yml` | pull requests, pushes to `main` | the jobs below |
+| `nightly.yml` | daily, 03:00 UTC | the slow comparisons, the context corpus, 30 minutes of fuzzing, a release dry run |
+| `edge.yml` | Mondays, 04:00 UTC | the server against upstream Jasmin `main` |
+| `release.yml` | a `v*` tag | the release files, through `dist.yml` |
 
-A change that touches only `docs/`, `changes/`, issue templates or `.md` files
-runs `lint` and skips the other jobs of `build.yml`. A push to `main` and a
-manual run always run every job. `ci-ok` waits for the other jobs and passes
-when each one passed or was skipped. It's the one check a branch rule needs.
-
-| Job | Checks | Rerun with |
+| Job | Checks | Rerun locally |
 |---|---|---|
-| `lint` | the version files agree, actionlint and zizmor accept the workflows, and every commit of a pull request has a `Signed-off-by` | `make version-check workflows STRICT=1` |
-| `server` | build, format, tests and a corpus smoke run on Linux x86-64, Linux arm64 and macOS with the locked dependencies (macOS only for `main` and for a pull request into it), and on Linux with OCaml 5.3 and the newest packages | `make build bench-build fmt test`, then `scripts/corpus-smoke.sh <server> <release tree>` |
-| `oracle` | the corpus comparisons above, against the `jasminc` of the release in `vendor/jasmin.lock` | `make build oracle parity parity-uses calls intrinsics intrinsic-arity fuzz STRICT=1` with `CORPUS` and `JASMINC` |
-| `vscode` | the TextMate grammar over the corpus, and the extension in a VS Code window under `xvfb` | `make editor-code editor-vscode STRICT=1` with `JASMIN_TM_CORPUS` and `JASMIN_LSP` |
-| `zed` | the wasm build, and the queries on the grammar at the commit `editor/zed/extension.toml` pins | `make editor-zed zed-queries STRICT=1` with `JASMIN_GRAMMAR_DIR` |
+| `lint` | version files, workflows, `Signed-off-by` on every commit | `make version-check workflows STRICT=1` |
+| `server` | build, format, tests and a corpus smoke run, on Linux x86-64, Linux arm64 and macOS, and on OCaml 5.3 with the newest packages | `make build bench-build fmt test` |
+| `oracle` | the comparisons with `jasminc` | `make oracle parity parity-uses calls intrinsics intrinsic-arity fuzz STRICT=1` |
+| `vscode` | the TextMate grammar over the corpus, and the extension in a VS Code window | `make editor-code editor-vscode STRICT=1` |
+| `zed` | the wasm build and the tree-sitter queries | `make editor-zed zed-queries STRICT=1` |
 
-To get the same inputs as CI, `scripts/ci-corpus.sh <directory>` clones the
-Jasmin release that `vendor/jasmin.lock` names. `CORPUS` is its
-`compiler/tests`, and `JASMIN_TM_CORPUS` is the whole tree.
-`scripts/ci-jasminc.sh <directory>` builds that release's compiler in an opam
-root of its own and leaves `jasminc` in `<directory>/jasminc/bin`.
-`JASMIN_LSP` is the server binary the extension starts, and
-`JASMIN_GRAMMAR_DIR` is a `tree-sitter-jasmin` checkout at the pinned commit.
+A pull request that touches only documentation runs `lint` alone. macOS runs
+only for `main` and for pull requests into it. `ci-ok` passes when every other
+job passed or was skipped, and it is the one check a branch rule needs. A
+failing nightly or edge run on `main` opens an issue, and the next passing run
+closes it.
 
-The nightly run adds the slow comparisons: `parity-tree` with `JASMIN2TEX`,
-`parity-mutants`, `completion-scope`, `rename`, `retype` and `mutation`. It
-also runs `make context` on a pinned formosa-libjade commit, and `make fuzz` with
-`FUZZ_SECONDS=1800` and a new `FUZZ_SEED` every night. Its dry run builds
-every release file for the version `0.0.0-nightly`, the same way
-`release.yml` does for a tag, and publishes nothing.
+`make release` builds this host's release files into `.artifacts/release`.
 
-When a nightly or edge run on `main` fails, the workflow opens an issue
-labelled `ci-nightly` or `ci-edge`, and the next passing run closes it. The
-edge run also fails as soon as upstream moves off the Rocq and mathcomp
-versions the workflow installs, and its log names the new ones.
+## Edge channel
 
-## The edge channel
+Releases build against the tarball `vendor/jasmin.lock` pins. The edge channel
+builds against upstream `main`, which needs Rocq 9.0 and mathcomp 2.4.0 to make
+a tarball:
 
-The release channel builds against the tarball `vendor/jasmin.lock` pins. The
-edge channel builds against upstream `main`, which has no release tarball, so
-you make one from a checkout. That needs Rocq and the libraries the proofs
-use. `.github/workflows/edge.yml` installs Rocq 9.0 and mathcomp 2.4.0, the
-versions upstream's own CI builds with.
-
-```
-make -C <jasmin checkout>/compiler CIL dist
-sh vendor/fetch.sh <jasmin checkout>/compiler/jasmin-compiler.tgz <its sha256>
+```sh
+make -C <jasmin>/compiler CIL dist
+sh vendor/fetch.sh <jasmin>/compiler/jasmin-compiler.tgz <sha256>
 JIDE_JASMIN_CHANNEL=edge dune build --root . @install
 ```
 
-Don't use `make build` here: its vendor step puts the release tarball back.
-`JIDE_JASMIN_CHANNEL=edge` selects `jasmin/channel_main.ml`, the one place
-where the two Jasmin versions' interfaces differ. `jasmin-lsp --version` then
-says `built from vendored tarball sha256:<digest>`. Compare an edge build
-with the corpus of the same upstream commit, never with the release's.
+`make build` would put the release tarball back, so use `dune` directly.
+`jasmin/channel_main.ml` holds the differences between the two Jasmin
+interfaces. Compare an edge build with the corpus of the same upstream commit.
 
 ## Nix and opam
 
-`flake.nix` builds the server from the release tarball, and `default.nix`
-does the same without flakes. There's no `flake.lock` yet: `nix flake lock`
-writes one on a machine that can fetch the inputs, and that file is what to
-commit.
+`flake.nix` and `default.nix` build the server from the release tarball. There
+is no `flake.lock` yet, and `nix flake lock` writes one.
 
-`opam install .` from a clone builds the server against the released `jasmin`
-package instead of the vendored tree. The package isn't published in any
-opam repository.
+`opam install .` builds against the released `jasmin` opam package instead of
+the vendored tree.
 
 ## Layout
 
 ```
-lang/                positions, ranges, the line index, diagnostics, URIs
+lang/                positions, ranges, diagnostics, codes, URIs
 jasmin/              the adapter over the Jasmin library: parse, recovery, typing
-engine/              documents, the project file, the index, the resolver,
+engine/              documents, jasmin.json, inference, the index, the resolver,
                      completion, signature help, rename
 lsp/                 JSON-RPC framing and LSP message types
 controller/          request handlers, capabilities, the debounce
@@ -192,8 +150,8 @@ lsp-server/native/   the jasmin-lsp executable
 compiler/            jasmin-lsp check
 editor/code/         the VS Code extension
 editor/zed/          the Zed extension and its queries
-test/                cram suites and the corpus comparisons
+test/                cram suites and the comparisons with the compiler
 fuzz/, bench/        the fuzzers and the benchmark
 vendor/              the script that assembles the Jasmin library
-scripts/             the CI and release scripts, see docs/release.md
+scripts/             CI and release scripts
 ```

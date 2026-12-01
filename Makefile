@@ -1,6 +1,5 @@
 # Build, test and check the language server and the editor extensions.
-# docs/development.md says what each target needs; docs/release.md covers the
-# release targets.
+# docs/development.md says what each target needs.
 
 OPAM_SWITCH ?= jasmin-ide
 DUNE ?= $(shell command -v dune >/dev/null 2>&1 && echo dune || echo 'opam exec --switch $(OPAM_SWITCH) -- dune')
@@ -142,7 +141,7 @@ FUZZ_SEED ?= 1
 fuzz:
 	$(HARNESSES) && $(BIN)/fuzz/fuzz_main.exe --seconds $(FUZZ_SECONDS) --seed $(FUZZ_SEED)$(if $(CORPUS), --corpus "$(CORPUS)")
 
-# Release files; docs/release.md is the whole process.
+# Release files, built by release.yml through dist.yml.
 VERSION := $(shell sed -n 's/^let version = "\(.*\)"$$/\1/p' controller/version.ml)
 HOST := $(shell uname -sm | tr ' ' -)
 PLATFORM ?= $(if $(filter Darwin-arm64,$(HOST)),macos-aarch64,$(if $(filter Linux-x86_64,$(HOST)),linux-x86_64,$(if $(filter Linux-aarch64,$(HOST)),linux-aarch64)))
