@@ -28,7 +28,7 @@ match the text as it is now.
   $ grep -v '^1 result' replies.txt | sed -e 's/"version":[0-9]*/"version":<v>/' -e 's/^2 result .*/2 result <the keywords and out>/'
   - textDocument/publishDiagnostics {"diagnostics":[],"uri":"file:///tmp/snap.jazz","version":<v>}
   2 result <the keywords and out>
-  3 result [{"detail":"reg u32","kind":6,"label":"out"}]
+  3 result [{"detail":"reg u32","filterText":"out","kind":6,"label":"out","sortText":"00out","textEdit":{"newText":"out","range":{"end":{"character":3,"line":2},"start":{"character":2,"line":2}}}}]
   - textDocument/publishDiagnostics {"diagnostics":[{"code":"parse","message":"unexpected token","range":{"end":{"character":5,"line":3},"start":{"character":2,"line":3}},"severity":1,"source":"jasmin"},{"code":"parse","message":"an item could not be parsed and is not in the tree","range":{"end":{"character":8,"line":4},"start":{"character":2,"line":4}},"severity":1,"source":"jasmin"}],"uri":"file:///tmp/snap.jazz","version":<v>}
   4 error {"code":-32803,"message":"the document has recovered syntax errors, so no rename is offered"}
   5 result null

@@ -56,26 +56,66 @@ let completion_kind_of (kind : Jide_engine.Complete.kind) :
   | Jide_engine.Complete.Type_alias -> Jide_engine.Types.Type_parameter
   | Jide_engine.Complete.Annotation_key -> Jide_engine.Types.Text
   | Jide_engine.Complete.Intrinsic -> Jide_engine.Types.Function
+  | Jide_engine.Complete.Include_name -> Jide_engine.Types.Module_
+  | Jide_engine.Complete.File -> Jide_engine.Types.File
+  | Jide_engine.Complete.Folder -> Jide_engine.Types.Folder
 
 (** One candidate, in the shape the protocol layer encodes. [detail] carries
     the declaration's own source text, which is what the engine cut from the
-    file; nothing here invents text. *)
-let completion_item_of (item : Jide_engine.Complete.item) :
-    Jide_engine.Types.completion_item =
+    file; nothing here invents text. The sort text is the item's band, its
+    group and its label, so a client lists the best match first and, within a
+    match, a local before a file's own name before a required one before a
+    keyword. The edit replaces the whole typed word with the label in its real
+    case, so a word typed in another case, or after a qualifier, never ends up
+    beside the label. A path item replaces the last component with its own
+    text, and a directory asks the client to open the menu again so that the
+    user can go on into it. *)
+let completion_item_of ~(edit : Jide_lang.Position.t * Jide_lang.Position.t)
+    (item : Jide_engine.Complete.item) : Jide_engine.Types.completion_item =
+  let label = item.Jide_engine.Complete.label in
+  let start, stop = edit in
   {
-    Jide_engine.Types.label = item.Jide_engine.Complete.label;
+    Jide_engine.Types.label;
     kind = completion_kind_of item.Jide_engine.Complete.kind;
     detail = item.Jide_engine.Complete.detail;
     documentation = None;
     insert_text = None;
-    sort_text = None;
+    sort_text =
+      Some
+        (Printf.sprintf "%d%d%s" item.Jide_engine.Complete.band
+           item.Jide_engine.Complete.group label);
+    filter_text = Some label;
+    text_edit =
+      Some
+        {
+          Jide_engine.Types.start;
+          stop;
+          new_text = Option.value item.Jide_engine.Complete.text ~default:label;
+        };
+    command =
+      (if item.Jide_engine.Complete.retrigger then
+         Some
+           {
+             Jide_engine.Types.title = "Suggest";
+             command = "editor.action.triggerSuggest";
+           }
+       else None);
   }
 
 (** The protocol's answer for one completion: the candidates and nothing
-    else, because the protocol replaces the word itself. *)
-let completion_of (completion : Jide_engine.Complete.completion) :
+    else. Every item carries the range of the word the completion replaced,
+    in the protocol's positions of [document]. *)
+let completion_of ~(document : Jide_engine.Document.t)
+    (completion : Jide_engine.Complete.completion) :
     Jide_engine.Types.completion_item list =
-  List.map completion_item_of completion.Jide_engine.Complete.items
+  let span = completion.Jide_engine.Complete.span in
+  let edit =
+    ( Jide_engine.Document.position_of_byte document
+        span.Jide_lang.Span.start_byte,
+      Jide_engine.Document.position_of_byte document
+        span.Jide_lang.Span.end_byte )
+  in
+  List.map (completion_item_of ~edit) completion.Jide_engine.Complete.items
 
 (** One signature, in the shape the protocol layer encodes. *)
 let signature_of (signature : Jide_engine.Complete.signature) :
@@ -115,14 +155,20 @@ let serve () =
       (Jide_engine.Engine.document engine ~uri)
   in
   let completion ~uri ~byte =
-    match Jide_engine.Engine.parsed_snapshot engine ~uri with
-    | Some snapshot ->
+    match
+      ( Jide_engine.Engine.parsed_snapshot engine ~uri,
+        Jide_engine.Engine.document engine ~uri )
+    with
+    | Some snapshot, Some document ->
         Some
-          (completion_of
-             (Jide_engine.Complete.completion ?text:(current_text ~uri)
+          (completion_of ~document
+             (Jide_engine.Complete.completion
+                ~text:(Jide_engine.Document.text document)
                 ~arch:snapshot.arch ~index:snapshot.index
-                ~resolve:snapshot.resolve ~byte ()))
-    | None -> None
+                ~resolve:snapshot.resolve
+                ~read_directory:Jide_engine.Complete.read_directory_from_disk
+                ~byte ()))
+    | _ -> None
   in
   let signature_help ~uri ~byte =
     match Jide_engine.Engine.parsed_snapshot engine ~uri with

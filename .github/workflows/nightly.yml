@@ -62,7 +62,7 @@ jobs:
         run: sh scripts/ci-corpus.sh "$GITHUB_WORKSPACE-corpus"
 
       - name: Parity
-        run: make build oracle parity parity-tree parity-uses parity-mutants calls completion-scope intrinsics intrinsic-arity rename mutation
+        run: make build oracle parity parity-tree parity-uses parity-mutants calls completion-scope intrinsics intrinsic-arity rename retype mutation
 
   context:
     name: context corpus

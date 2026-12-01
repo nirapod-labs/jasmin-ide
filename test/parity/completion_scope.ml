@@ -2,15 +2,26 @@
     resolver's own scope, and what completion offers after a [#] against the
     compiler's own intrinsic list, for every architecture.
 
-    The name requirement is that the names in scope at sampled positions equal
-    the resolver's scope. The two sides of that equality are read here from the
-    two places the feature reads them, and never from a second derivation: the
-    offered names are {!Jide_engine.Complete.completion}'s items minus the
-    lexer's keywords, and the scope is {!Jide_engine.Resolve.scope_at} at the
-    same byte of the same file. Completion's own prefix is applied to the
-    scope's names, because that is the answer a client sees: at a byte in the
-    middle of a word the resolver still holds every name, and completion shows
-    the ones the word being typed can still become.
+    The name requirement is that the names offered at sampled positions equal
+    the resolver's scope, as far as the position lets that scope be used. The
+    two sides of that equality are read here from the two places the feature
+    reads them: the offered names are {!Jide_engine.Complete.completion}'s items
+    minus the lexer's keywords, and the scope is {!Jide_engine.Resolve.scope_at}
+    at the same byte of the same file. What the position lets through is the
+    grammar's: in an expression or at the start of a statement, the functions
+    and the variables of the scope; where a type is written, its type aliases;
+    after [exec], its functions; where a storage class is written or the user
+    names something new, no name at all; inside a comment or a string, nothing,
+    keywords included. The run counts the three kinds of position apart, so a
+    type position is compared with the aliases and the expression positions
+    keep their exact comparison with the functions and variables.
+
+    Completion's own prefix is applied to the expected names, because that is
+    the answer a client sees: at a byte in the middle of a word the resolver
+    still holds every name, and completion shows the ones the word being typed
+    can still become. A name can become a word typed in another case, or
+    typed as the start of one of its underscore-separated parts, so the match
+    is made here with its own small function and not with the engine's.
 
     The intrinsic requirement is that, after a [#], completion offers exactly
     the intrinsic names of the document's architecture, which is the list
@@ -153,10 +164,48 @@ let inside (spans : Jide_lang.Span.t list) (byte : int) =
 (* ------------------------------------------------------------------ *)
 (* What completion offers and what the scope holds *)
 
-let scope_names (scope : Resolve.scope) =
-  List.filter_map
-    (fun (binding : Resolve.binding) -> Some binding.Resolve.name)
-    (scope.Resolve.types @ scope.Resolve.funs @ scope.Resolve.vars)
+(* The names a word being typed can become: [prefix] matches the name's start
+   whatever the case, or the start of a part that follows an underscore or a
+   [::]. Written here from the suffixes of the name, which is not how the engine
+   writes it, so the two cannot share a mistake. *)
+let matches ~(prefix : string) (name : string) =
+  let prefix = String.lowercase_ascii prefix
+  and name = String.lowercase_ascii name in
+  let suffixes =
+    List.init (String.length name) (fun index ->
+        (index, String.sub name index (String.length name - index)))
+  in
+  List.exists
+    (fun (index, suffix) ->
+      String.starts_with ~prefix suffix
+      && (index = 0 || name.[index - 1] = '_' || name.[index - 1] = ':'))
+    suffixes
+
+(* The kind of position, for the count and for the names it lets through. *)
+type class_ = Value | Type_word | No_name
+
+let class_of (position : Complete.position) =
+  match position with
+  | Complete.Expression | Complete.Statement | Complete.Callee -> Value
+  | Complete.Pointer | Complete.Type | Complete.Top_level -> Type_word
+  | Complete.Inert | Complete.Storage | Complete.Pointer_kind | Complete.Words _
+  | Complete.New_name ->
+      No_name
+
+(* The names of the scope the position lets through. *)
+let scope_names (position : Complete.position) (scope : Resolve.scope) =
+  let bindings =
+    match position with
+    | Complete.Expression | Complete.Statement ->
+        scope.Resolve.funs @ scope.Resolve.vars
+    | Complete.Callee -> scope.Resolve.funs
+    | Complete.Pointer | Complete.Type | Complete.Top_level ->
+        scope.Resolve.types
+    | Complete.Inert | Complete.Storage | Complete.Pointer_kind
+    | Complete.Words _ | Complete.New_name ->
+        []
+  in
+  List.map (fun (binding : Resolve.binding) -> binding.Resolve.name) bindings
   |> List.sort_uniq String.compare
 
 let offered_names (completion : Complete.completion) =
@@ -181,8 +230,8 @@ let offered_labels (completion : Complete.completion) =
    harness checks against the compiler one by one, and the typing forms. *)
 let expected_intrinsics ~(arch : string) ~(prefix : string)
     (names : string list) =
-  Complete.after_hash ~arch names
-  |> List.filter (String.starts_with ~prefix)
+  Complete.intrinsic_spellings ~arch ~prefix names
+  |> List.filter (matches ~prefix)
   |> List.sort_uniq String.compare
 
 (* The architecture a name of the lists stands for. The lists are read for
@@ -211,9 +260,13 @@ type outcome =
           not a name position *)
   | Intrinsic of { prefix : string; answers : answer list }
       (** the byte follows a hash: one answer per architecture *)
+  | Hidden of { offered : string list }
+      (** the byte is inside a comment or a string: nothing may be offered,
+          keywords included *)
   | Outside  (** the byte is not inside any function the file declares *)
   | Unreached  (** the resolver never reached the file: there is no scope *)
   | Compared of {
+      class_ : class_;  (** the kind of position: values, types or no name *)
       prefix : string;  (** the word being typed, as completion read it *)
       offered : string list;  (** what completion showed, keywords removed *)
       expected : string list;  (** the scope, filtered by the same prefix *)
@@ -233,7 +286,10 @@ let examine ~(index : Index.t) ~(resolve : Resolve.t) ~(file : string)
   in
   let start = completion.Complete.span.Jide_lang.Span.start_byte in
   let prefix = completion.Complete.prefix in
-  if start >= 1 && text.[start - 1] = '#' then
+  let position = Complete.position_at text byte in
+  if position = Complete.Inert then
+    Hidden { offered = offered_labels completion }
+  else if start >= 1 && text.[start - 1] = '#' then
     Intrinsic
       {
         prefix;
@@ -258,9 +314,16 @@ let examine ~(index : Index.t) ~(resolve : Resolve.t) ~(file : string)
     | Some scope ->
         let offered = offered_names completion in
         let expected =
-          List.filter (String.starts_with ~prefix) (scope_names scope)
+          List.filter (matches ~prefix) (scope_names position scope)
         in
-        Compared { prefix; offered; expected; equal = offered = expected }
+        Compared
+          {
+            class_ = class_of position;
+            prefix;
+            offered;
+            expected;
+            equal = offered = expected;
+          }
 
 (* The negative control of the intrinsic comparison, on a document whose answer
    is known: a hash at the end of a body, with no prefix. Each architecture must
@@ -326,8 +389,13 @@ type tally = {
   mutable different : int;
   mutable annotation : int;
   mutable outside : int;
+  mutable hidden : int;
+  mutable hidden_wrong : int;
   mutable unreached : int;
   mutable nonempty : int;
+  mutable values : int;
+  mutable types : int;
+  mutable no_names : int;
   mutable intrinsic_positions : int;
   mutable intrinsic_equal : int;
   mutable intrinsic_different : int;
@@ -361,8 +429,13 @@ let run ~(compiler : string) ~(corpora : string list) ~(step : int)
       different = 0;
       annotation = 0;
       outside = 0;
+      hidden = 0;
+      hidden_wrong = 0;
       unreached = 0;
       nonempty = 0;
+      values = 0;
+      types = 0;
+      no_names = 0;
       intrinsic_positions = 0;
       intrinsic_equal = 0;
       intrinsic_different = 0;
@@ -395,6 +468,15 @@ let run ~(compiler : string) ~(corpora : string list) ~(step : int)
               match examine ~index ~resolve ~file ~spans ~lists ~byte with
               | Annotation -> tally.annotation <- tally.annotation + 1
               | Outside -> tally.outside <- tally.outside + 1
+              | Hidden { offered } ->
+                  tally.hidden <- tally.hidden + 1;
+                  if offered <> [] then (
+                    tally.hidden_wrong <- tally.hidden_wrong + 1;
+                    Printf.printf
+                      "different-hidden %s:%d offered=%s (inside a comment or \
+                       a string)\n\
+                       %!"
+                      file byte (print_set offered))
               | Unreached ->
                   tally.unreached <- tally.unreached + 1;
                   Printf.printf
@@ -417,9 +499,13 @@ let run ~(compiler : string) ~(corpora : string list) ~(step : int)
                           (print_set answer.offered)
                           (print_set answer.expected)))
                     answers
-              | Compared { prefix; offered; expected; equal } ->
+              | Compared { class_; prefix; offered; expected; equal } ->
                   if tally.positions < limit then (
                     tally.positions <- tally.positions + 1;
+                    (match class_ with
+                    | Value -> tally.values <- tally.values + 1
+                    | Type_word -> tally.types <- tally.types + 1
+                    | No_name -> tally.no_names <- tally.no_names + 1);
                     if expected <> [] then tally.nonempty <- tally.nonempty + 1;
                     if equal then tally.equal <- tally.equal + 1
                     else (
@@ -431,7 +517,7 @@ let run ~(compiler : string) ~(corpora : string list) ~(step : int)
             bytes)
     files;
   let clean =
-    tally.different = 0 && tally.unreached = 0
+    tally.different = 0 && tally.unreached = 0 && tally.hidden_wrong = 0
     && tally.intrinsic_positions > 0
     && tally.intrinsic_different = 0
     && control
@@ -440,12 +526,18 @@ let run ~(compiler : string) ~(corpora : string list) ~(step : int)
     Printf.printf
       "completion_scope: %d files (%d with no index), %d positions compared, \
        %d equal, %d different, %d unreached; %d of the compared have a \
-       non-empty scope; %d skipped after #[, %d outside a function; step %d, \
-       seed %d, limit %d\n\
+       non-empty scope; %d skipped after #[, %d outside a function, %d inside \
+       a comment or a string (%d offered something); step %d, seed %d, limit %d\n\
        %!"
       tally.files tally.no_index tally.positions tally.equal tally.different
-      tally.unreached tally.nonempty tally.annotation tally.outside step seed
-      limit;
+      tally.unreached tally.nonempty tally.annotation tally.outside tally.hidden
+      tally.hidden_wrong step seed limit;
+    Printf.printf
+      "completion_scope: of the compared, %d are value positions (the \
+       functions and variables of the scope), %d are type positions (its type \
+       aliases) and %d allow no name\n\
+       %!"
+      tally.values tally.types tally.no_names;
     Printf.printf
       "completion_scope: %d positions after #, each answered for %d \
        architectures: %d answers equal, %d different\n\
@@ -460,8 +552,8 @@ let run ~(compiler : string) ~(corpora : string list) ~(step : int)
     if clean then
       Printf.printf
         "completion_scope: the names completion offers are the resolver's \
-         scope at every sampled byte, and after # it offers the compiler's \
-         list for every architecture\n\
+         scope the position allows at every sampled byte, and after # it \
+         offers the compiler's list for every architecture\n\
          %!"
     else
       Printf.printf
@@ -572,7 +664,7 @@ let selftest () =
       check "selftest: a function is not in scope in its own body"
         (not (List.mem "twice" offered));
       check "selftest: completion equals the scope" (equal && offered = expected)
-  | Annotation | Intrinsic _ | Outside | Unreached ->
+  | Annotation | Intrinsic _ | Outside | Unreached | Hidden _ ->
       check "selftest: the position is compared" false);
   (* The branch that reports a difference: the same position, with one name
      taken from the offered side, must not be equal. This is also the
@@ -581,7 +673,7 @@ let selftest () =
   | Compared { offered; expected; _ } ->
       check "selftest: a missing name is a difference"
         (not (List.filter (fun name -> name <> "r") offered = expected))
-  | Annotation | Intrinsic _ | Outside | Unreached ->
+  | Annotation | Intrinsic _ | Outside | Unreached | Hidden _ ->
       check "selftest: the position is compared" false);
   (* Inside a call's parentheses, in the second function, [twice] is in scope
      and [caller] is not. *)
@@ -594,7 +686,7 @@ let selftest () =
         (not (List.mem "caller" offered));
       check "selftest: the call position equals the scope"
         (equal && offered = expected)
-  | Annotation | Intrinsic _ | Outside | Unreached ->
+  | Annotation | Intrinsic _ | Outside | Unreached | Hidden _ ->
       check "selftest: the call position is compared" false);
   (* A byte after a hash and an opening bracket is an annotation position,
      counted apart. The text need not be a valid annotation: completion's rule
@@ -604,7 +696,7 @@ let selftest () =
       [
         "fn f(reg u64 x) -> reg u64 {";
         "  reg u64 y;";
-        "  y = x; // #[ct]";
+        "  #[inline] y = x;";
         "  return y;";
         "}";
         "";
@@ -648,7 +740,7 @@ let selftest () =
         ~spans:hashed_spans ~lists ~byte:at_hash
     with
     | Intrinsic { answers; _ } -> answers
-    | Annotation | Outside | Unreached | Compared _ -> []
+    | Annotation | Outside | Unreached | Compared _ | Hidden _ -> []
   in
   (match answers [ ("x86-64", names) ] with
   | [ answer ] ->
@@ -693,6 +785,99 @@ let selftest () =
      with
     | Unreached -> true
     | _ -> false);
+  (* The kinds of position. A document with an alias, a parameter, a local
+     and a comment and a string that hold a hash, so each class has a byte. *)
+  let kinds =
+    String.concat "\n"
+      [
+        "type word = u64;";
+        "";
+        "fn f(reg word a) -> reg u64 {";
+        "  reg u64 y;";
+        "  // #AES and Ya";
+        "  y = a;";
+        "  return y;";
+        "}";
+        "";
+      ]
+  in
+  let kinds_file = "/kinds.jazz" in
+  let kinds_index, _diagnostics = Index.of_text ~file:kinds_file kinds in
+  let kinds_resolve =
+    Resolve.of_text ~idirs:[] ~read:(fun _ -> None) ~file:kinds_file kinds
+  in
+  let kinds_spans = function_spans kinds_index in
+  let in_kinds fragment =
+    let rec from index =
+      if index + String.length fragment > String.length kinds then 0
+      else if
+        String.equal (String.sub kinds index (String.length fragment)) fragment
+      then index
+      else from (index + 1)
+    in
+    from 0
+  in
+  let examine_kinds byte =
+    examine ~index:kinds_index ~resolve:kinds_resolve ~file:kinds_file
+      ~spans:kinds_spans ~lists:[] ~byte
+  in
+  (* A type position is compared with the aliases, not with the variables. *)
+  (match examine_kinds (in_kinds "reg u64 y;" + 4) with
+  | Compared { class_; offered; expected; equal; _ } ->
+      check "selftest: after reg the position is a type position"
+        (class_ = Type_word);
+      check "selftest: the aliases are offered and expected"
+        (offered = [ "word" ] && expected = [ "word" ] && equal);
+      check "selftest: a variable is not offered where a type is written"
+        (not (List.mem "y" offered || List.mem "a" offered))
+  | _ -> check "selftest: the type position is compared" false);
+  (* A name that matches whatever the case, or by the start of a part. *)
+  (match examine_kinds (in_kinds "reg u64 y;" + 4) with
+  | Compared { prefix; _ } ->
+      check "selftest: the type position has no prefix" (String.equal prefix "")
+  | _ -> check "selftest: the type position is compared" false);
+  (* The parameter list asks for a storage class: no name at all. *)
+  (match examine_kinds (in_kinds "reg word a" + 4) with
+  | Compared { class_; offered; expected; equal; _ } ->
+      check "selftest: after reg in a parameter list is a type position"
+        (class_ = Type_word && equal && offered = expected)
+  | _ -> check "selftest: the parameter position is compared" false);
+  (match examine_kinds (in_kinds "word a)" + 6) with
+  | Compared { class_; offered; expected; equal; _ } ->
+      check "selftest: the name after a type is new, so no name is offered"
+        (class_ = No_name && offered = [] && expected = [] && equal)
+  | _ -> check "selftest: the new-name position is compared" false);
+  (* A value position keeps its exact comparison, without the alias. *)
+  (match examine_kinds (in_kinds "y = a;" + 4) with
+  | Compared { class_; offered; expected; equal; _ } ->
+      check "selftest: an operand is a value position" (class_ = Value);
+      check "selftest: the value positions compare exactly"
+        (equal && offered = expected);
+      check "selftest: the alias is not a value" (not (List.mem "word" offered))
+  | _ -> check "selftest: the operand is compared" false);
+  (* Case and parts: a word typed in another case, or as the start of a part,
+     is a match, and a middle of a word is not. *)
+  check "selftest: another case matches" (matches ~prefix:"sha" "SHA256_K");
+  check "selftest: the start of a part matches"
+    (matches ~prefix:"k" "SHA256_K" && matches ~prefix:"sig" "__sigma0_4x");
+  check "selftest: the middle of a part does not"
+    (not (matches ~prefix:"ound" "ROUNDS"));
+  check "selftest: an empty word matches" (matches ~prefix:"" "x");
+  (* A comment and a string hide everything, hashes included. *)
+  (match examine_kinds (in_kinds "#AES" + 4) with
+  | Hidden { offered } ->
+      check "selftest: a hash inside a comment offers nothing" (offered = [])
+  | _ -> check "selftest: the comment byte is hidden" false);
+  (match examine_kinds (in_kinds "and Ya" + 6) with
+  | Hidden { offered } ->
+      check "selftest: a word inside a comment offers nothing" (offered = [])
+  | _ -> check "selftest: the comment word is hidden" false);
+  (* The negative control of the hidden count: a position that is code is not
+     hidden, whatever a comment says around it. *)
+  check "negative control: a code byte next to a comment is not hidden"
+    (match examine_kinds (in_kinds "y = a;" + 4) with
+    | Hidden _ -> false
+    | _ -> true);
   if !failures = 0 then Printf.printf "completion_scope: selftest passed\n%!"
   else (
     Printf.printf "completion_scope: %d selftest failure(s)\n%!" !failures;

@@ -569,6 +569,17 @@ let resolve_path ~idirs ~dir ~from written =
   in
   normalise path
 
+(* The file a require names, as the compiler enters it. A name no include path
+   binds names no file: the compiler refuses it, so no path is made up for it. *)
+let require_path ~idirs ~file (require : Index.require) =
+  let dir = Filename.dirname (normalise file) in
+  match require.Index.from with
+  | None -> Some (resolve_path ~idirs ~dir ~from:None require.Index.written)
+  | Some (name, _) ->
+      if List.mem_assoc name idirs then
+        Some (resolve_path ~idirs ~dir ~from:(Some name) require.Index.written)
+      else None
+
 let max_chain = 64
 
 let rec item session env (located : Syntax.pitem Location.located) : env =
@@ -842,6 +853,11 @@ let entry (t : t) = t.entry
 let duplicates (t : t) = t.duplicates
 let unparsed (t : t) = t.unparsed
 let files (t : t) = t.order
+let idirs (t : t) = t.idirs
+
+let require_target (t : t) ~file require =
+  require_path ~idirs:t.idirs ~file require
+
 let file (t : t) path = Hashtbl.find_opt t.indexes (normalise path)
 
 let readings (t : t) path =

@@ -598,6 +598,9 @@ let completion_kind_of (kind : Jide_engine.Complete.kind) :
   | Jide_engine.Complete.Type_alias -> Jide_engine.Types.Type_parameter
   | Jide_engine.Complete.Annotation_key -> Jide_engine.Types.Text
   | Jide_engine.Complete.Intrinsic -> Jide_engine.Types.Function
+  | Jide_engine.Complete.Include_name -> Jide_engine.Types.Module_
+  | Jide_engine.Complete.File -> Jide_engine.Types.File
+  | Jide_engine.Complete.Folder -> Jide_engine.Types.Folder
 
 let completion_item_of (item : Jide_engine.Complete.item) :
     Jide_engine.Types.completion_item =
@@ -608,6 +611,9 @@ let completion_item_of (item : Jide_engine.Complete.item) :
     documentation = None;
     insert_text = None;
     sort_text = None;
+    filter_text = None;
+    text_edit = None;
+    command = None;
   }
 
 let completion_of (completion : Jide_engine.Complete.completion) :

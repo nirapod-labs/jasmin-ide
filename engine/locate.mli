@@ -80,7 +80,8 @@ val definition :
   Engine.t -> uri:string -> position:Jide_lang.Position.t -> location list
 (** [definition engine ~uri ~position] is the declaration of the name at
     [position]: one location where the name leads to a declaration, empty
-    where it leads nowhere or holds no name. *)
+    where it leads nowhere or holds no name. In the string of a [require] it
+    is the start of the file the string names. *)
 
 val references :
   Engine.t ->
@@ -165,8 +166,10 @@ val definition_at : t -> file:string -> byte:int -> Types.location option
 (** [definition_at t ~file ~byte] is where the declaration of the name under
     the cursor writes its name, in the file that declares it: another file
     when the name comes through a [require] or a namespace, and [None]
-    whenever {!declaration_at} is [None]. A cursor on a declaration itself
-    gives that declaration. *)
+    whenever {!declaration_at} is [None] and the cursor is not in the string
+    of a [require]. A cursor on a declaration itself gives that declaration.
+    A cursor in the string of a [require] gives the start of the file it
+    names, when the resolution read that file. *)
 
 val references_at :
   t ->
