@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  defaultArch,
   defaultDiagnosticsDelay,
   maximumDiagnosticsDelay,
   minimumDiagnosticsDelay,
@@ -22,9 +21,7 @@ test("an empty configuration gives the documented defaults", () => {
   assert.deepEqual(readSettings(configuration()), {
     serverPath: "",
     serverArgs: [],
-    diagnosticsDelay: defaultDiagnosticsDelay,
-    arch: defaultArch,
-    include: {}
+    diagnosticsDelay: defaultDiagnosticsDelay
   });
 });
 
@@ -33,18 +30,14 @@ test("every setting is read and repaired", () => {
     configuration({
       "server.path": "  /usr/local/bin/jasmin-lsp  ",
       "server.args": ["--stdio", 7, "--log", null],
-      "diagnostics.delay": 500,
-      arch: "  armv8  ",
-      include: {libjade: "/src/libjade", broken: 5, empty: ""}
+      "diagnostics.delay": 500
     })
   );
 
   assert.deepEqual(settings, {
     serverPath: "/usr/local/bin/jasmin-lsp",
     serverArgs: ["--stdio", "--log"],
-    diagnosticsDelay: 500,
-    arch: "armv8",
-    include: {libjade: "/src/libjade"}
+    diagnosticsDelay: 500
   });
 });
 
@@ -75,28 +68,14 @@ test("a diagnostics delay that is not a finite number falls back to the default"
 
 test("a setting of the wrong type falls back to its default", () => {
   const settings = readSettings(
-    configuration({"server.path": 42, "server.args": "--stdio", arch: null, include: []})
+    configuration({"server.path": 42, "server.args": "--stdio"})
   );
 
   assert.equal(settings.serverPath, "");
   assert.deepEqual(settings.serverArgs, []);
-  assert.equal(settings.arch, defaultArch);
-  assert.deepEqual(settings.include, {});
 });
 
-test("a blank architecture falls back to the default", () => {
-  assert.equal(readSettings(configuration({arch: "   "})).arch, defaultArch);
-});
-
-test("an include map keeps only named non-empty directories", () => {
-  assert.deepEqual(readSettings(configuration({include: {good: "lib", blank: ""}})).include, {
-    good: "lib"
-  });
-  assert.deepEqual(readSettings(configuration({include: null})).include, {});
-  assert.deepEqual(readSettings(configuration({include: "lib"})).include, {});
-});
-
-test("the initialization options carry the delay, the architecture and the include map", () => {
+test("the initialization options carry the delay and nothing else", () => {
   const settings = readSettings(
     configuration({
       "server.path": "/usr/local/bin/jasmin-lsp",
@@ -107,17 +86,7 @@ test("the initialization options carry the delay, the architecture and the inclu
     })
   );
 
-  assert.deepEqual(toInitializationOptions(settings), {
-    arch: "armv8",
-    include: {libjade: "/src/libjade"},
-    diagnostics: {delay: 120}
-  });
-});
-
-test("the initialization options hold nothing but the three server settings", () => {
-  const options = toInitializationOptions(readSettings(configuration()));
-
-  assert.deepEqual(Object.keys(options).sort(), ["arch", "diagnostics", "include"]);
+  assert.deepEqual(toInitializationOptions(settings), {diagnostics: {delay: 120}});
 });
 
 test("the delay is nested, with no flat twin beside it", () => {
@@ -133,12 +102,10 @@ test("the delay is nested, with no flat twin beside it", () => {
 
 test("the server receives repaired values, not the raw settings", () => {
   const settings = readSettings(
-    configuration({"diagnostics.delay": 2000, arch: "  ", include: {blank: ""}})
+    configuration({"diagnostics.delay": 2000})
   );
 
   assert.deepEqual(toInitializationOptions(settings), {
-    arch: defaultArch,
-    include: {},
     diagnostics: {delay: maximumDiagnosticsDelay}
   });
 });

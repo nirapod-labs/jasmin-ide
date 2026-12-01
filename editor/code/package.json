@@ -95,19 +95,6 @@
           "minimum": 50,
           "maximum": 1000,
           "description": "Delay in milliseconds before the server checks a file again after a change."
-        },
-        "jasminIde.arch": {
-          "type": "string",
-          "default": "x86-64",
-          "markdownDescription": "Target architecture used when the workspace has no `jasmin-project.json`."
-        },
-        "jasminIde.include": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          },
-          "default": {},
-          "markdownDescription": "Named include paths, as a map from name to directory, used when the workspace has no `jasmin-project.json`. Relative paths are resolved against the workspace folder."
         }
       }
     }

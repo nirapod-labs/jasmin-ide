@@ -3,7 +3,6 @@ import {readFile} from "node:fs/promises";
 import test from "node:test";
 import {restartCommand, showLogCommand} from "../src/commands.ts";
 import {
-  defaultArch,
   defaultDiagnosticsDelay,
   maximumDiagnosticsDelay,
   minimumDiagnosticsDelay
@@ -15,11 +14,9 @@ const manifest = JSON.parse(
 const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
 const settings = manifest.contributes.configuration.properties;
 
-test("the manifest contributes the six settings with their defaults", () => {
+test("the manifest contributes the four settings with their defaults", () => {
   assert.deepEqual(Object.keys(settings).sort(), [
-    "jasminIde.arch",
     "jasminIde.diagnostics.delay",
-    "jasminIde.include",
     "jasminIde.server.args",
     "jasminIde.server.path",
     "jasminIde.trace.server"
@@ -31,8 +28,6 @@ test("the manifest contributes the six settings with their defaults", () => {
   assert.equal(settings["jasminIde.diagnostics.delay"].default, defaultDiagnosticsDelay);
   assert.equal(settings["jasminIde.diagnostics.delay"].minimum, minimumDiagnosticsDelay);
   assert.equal(settings["jasminIde.diagnostics.delay"].maximum, maximumDiagnosticsDelay);
-  assert.equal(settings["jasminIde.arch"].default, defaultArch);
-  assert.deepEqual(settings["jasminIde.include"].default, {});
 });
 
 test("each setting carries a description for the settings editor", () => {

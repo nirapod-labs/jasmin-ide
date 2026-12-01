@@ -51,11 +51,6 @@ const RELEASE_DIGESTS: &[(&str, &str)] = &[];
 /// this build cannot download a server rather than guessing a location.
 const RELEASE_REPOSITORY: &str = "";
 
-/// The keys of `lsp.jasmin-lsp.initialization_options` that are passed to the
-/// server unchanged. The server takes `arch` and `include` when there is no
-/// project file, and nothing else in that table is its business.
-const FORWARDED_OPTION_KEYS: [&str; 2] = ["arch", "include"];
-
 struct JasminExtension;
 
 impl zed::Extension for JasminExtension {
@@ -115,13 +110,14 @@ impl zed::Extension for JasminExtension {
         let Value::Object(options) = options else {
             return Err(format!(
                 "`lsp.{SERVER_ID}.initialization_options` must be a table, such as \
-                 {{ \"arch\": \"x86-64\" }}"
+                 {{ \"diagnostics\": {{ \"delay\": 250 }} }}"
             ));
         };
         Ok(Some(Value::Object(forward_initialization_options(
             &options,
         ))))
     }
+
 }
 
 /// The four places the server is taken from, in the order they are tried.
@@ -366,11 +362,6 @@ fn asset_name(version: &str, platform: &str) -> String {
 /// the rest of the user's table.
 fn forward_initialization_options(options: &Map<String, Value>) -> Map<String, Value> {
     let mut forwarded = Map::new();
-    for key in FORWARDED_OPTION_KEYS {
-        if let Some(value) = options.get(key) {
-            forwarded.insert(key.to_string(), value.clone());
-        }
-    }
     if let Some(delay) = options
         .get("diagnostics")
         .and_then(|diagnostics| diagnostics.get("delay"))
@@ -429,7 +420,6 @@ mod tests {
         let options: Value = zed::serde_json::from_str(
             r#"{
                 "arch": "arm",
-                "include": { "SECP": "src/jasmin" },
                 "diagnostics": { "delay": 500, "unused": true },
                 "trace": "verbose"
             }"#,
@@ -442,8 +432,6 @@ mod tests {
         let forwarded = forward_initialization_options(options);
         let expected: Value = zed::serde_json::from_str(
             r#"{
-                "arch": "arm",
-                "include": { "SECP": "src/jasmin" },
                 "diagnostics": { "delay": 500 }
             }"#,
         )

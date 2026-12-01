@@ -12,9 +12,6 @@ export interface ConfigurationReader {
 /** The configuration section every setting lives under. */
 export const configurationSection = "jasminIde";
 
-/** The architecture used when neither a project file nor a setting names one. */
-export const defaultArch = "x86-64";
-
 /** The delay in milliseconds before the server checks a file again. */
 export const defaultDiagnosticsDelay = 250;
 
@@ -29,14 +26,10 @@ export interface JasminSettings {
   readonly serverPath: string;
   readonly serverArgs: readonly string[];
   readonly diagnosticsDelay: number;
-  readonly arch: string;
-  readonly include: Readonly<Record<string, string>>;
 }
 
 /** What the server receives in the `initialize` request's initializationOptions. */
 export interface InitializationOptions {
-  readonly arch: string;
-  readonly include: Readonly<Record<string, string>>;
   readonly diagnostics: DiagnosticsOptions;
 }
 
@@ -51,30 +44,20 @@ export interface DiagnosticsOptions {
  * starting.
  */
 export function readSettings(configuration: ConfigurationReader): JasminSettings {
-  const arch = readString(configuration, "arch", defaultArch).trim();
-
   return {
     serverPath: readString(configuration, "server.path", "").trim(),
     serverArgs: readStringArray(configuration, "server.args"),
-    diagnosticsDelay: readDiagnosticsDelay(configuration),
-    arch: arch === "" ? defaultArch : arch,
-    include: readInclude(configuration)
+    diagnosticsDelay: readDiagnosticsDelay(configuration)
   };
 }
 
 /**
- * Maps the settings onto the options of the `initialize` request, for the
- * server to use when the workspace has no project file.
- *
- * The delay is nested, `diagnostics.delay`, which is the name the server reads
- * and the shape the Zed extension sends. A flat alias beside it would be a
- * second wire shape for one setting, so there is none: `arch` and `include`
- * stay at the top level, where the server's project fields put them.
+ * Maps the settings onto the options of the `initialize` request. The delay
+ * is nested as `diagnostics.delay`, the name the server reads and the shape
+ * the Zed extension sends.
  */
 export function toInitializationOptions(settings: JasminSettings): InitializationOptions {
   return {
-    arch: settings.arch,
-    include: settings.include,
     diagnostics: {delay: settings.diagnosticsDelay}
   };
 }
@@ -105,19 +88,4 @@ function readDiagnosticsDelay(configuration: ConfigurationReader): number {
     return defaultDiagnosticsDelay;
   }
   return Math.min(maximumDiagnosticsDelay, Math.max(minimumDiagnosticsDelay, Math.round(value)));
-}
-
-function readInclude(configuration: ConfigurationReader): Record<string, string> {
-  const value = configuration.get("include");
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    return {};
-  }
-
-  const include: Record<string, string> = {};
-  for (const [name, directory] of Object.entries(value as Record<string, unknown>)) {
-    if (typeof directory === "string" && directory !== "") {
-      include[name] = directory;
-    }
-  }
-  return include;
 }

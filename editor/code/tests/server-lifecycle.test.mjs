@@ -46,9 +46,7 @@ const settings = {
   // the executable elsewhere points this at it instead of moving the binary.
   serverPath: process.env.JASMIN_LSP ?? builtServer,
   serverArgs: defaultSetting("server.args"),
-  diagnosticsDelay: defaultSetting("diagnostics.delay"),
-  arch: defaultSetting("arch"),
-  include: defaultSetting("include")
+  diagnosticsDelay: defaultSetting("diagnostics.delay")
 };
 
 /** Reports whether a path is an existing regular file, as the extension does. */
@@ -204,14 +202,8 @@ test("the manifest's defaults resolve to the built server and an empty argument 
     "the client passes the server.args setting, and its default is no arguments"
   );
   assert.equal(launch.transport, "stdio");
-  assert.deepEqual(Object.keys(launch.initializationOptions).sort(), [
-    "arch",
-    "diagnostics",
-    "include"
-  ]);
-  assert.equal(launch.initializationOptions.arch, "x86-64");
+  assert.deepEqual(Object.keys(launch.initializationOptions), ["diagnostics"]);
   assert.deepEqual(launch.initializationOptions.diagnostics, {delay: 250});
-  assert.deepEqual(launch.initializationOptions.include, {});
 });
 
 test("the server the client starts completes initialize, initialized, shutdown and exit", {timeout: 60000}, async () => {

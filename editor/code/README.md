@@ -51,12 +51,9 @@ needed. The universal package carries no server, so install it so that
 | `jasminIde.server.args` | `[]` | Extra arguments for the server. |
 | `jasminIde.trace.server` | `off` | Protocol trace: `off`, `messages` or `verbose`. Written to the Jasmin IDE output channel. |
 | `jasminIde.diagnostics.delay` | `250` | Delay in milliseconds before the server checks a file again after a change, from 50 to 1000. |
-| `jasminIde.arch` | `x86-64` | Target architecture, used when the workspace has no `jasmin-project.json`. |
-| `jasminIde.include` | `{}` | Named include paths, as a map from name to directory, used when the workspace has no `jasmin-project.json`. |
 
-The delay, the architecture and the include map are sent in the server's
-`initialize` request. The rest of the section is read by the server through
-`workspace/configuration`, and the server is told when the section changes.
+The delay reaches the server in its `initialize` request, so a new value
+applies after `Jasmin: Restart server`.
 
 The protocol trace is captured while the Jasmin IDE output channel's log level
 is `Trace`, using the level selector at the right of the Output panel.
