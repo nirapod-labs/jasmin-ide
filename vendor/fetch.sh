@@ -66,7 +66,7 @@ obtain() {
   case $1 in
     http://* | https://*)
       if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --retry 3 -o "$2" "$1"
+        curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$2" "$1"
       elif command -v wget >/dev/null 2>&1; then
         wget -q -O "$2" "$1"
       else
