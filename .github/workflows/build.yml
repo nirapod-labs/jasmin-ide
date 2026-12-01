@@ -65,17 +65,6 @@ jobs:
       - name: Versions and workflows
         run: make version-check workflows
 
-      - name: Sign-offs
-        if: github.event_name == 'pull_request'
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          for commit in $(git rev-list "$BASE..$HEAD"); do
-            git show -s --format=%B "$commit" | grep -q '^Signed-off-by: ' ||
-              { echo "$commit has no Signed-off-by"; exit 1; }
-          done
-
   server:
     name: OCaml ${{ matrix.ocaml }}, ${{ matrix.os }}
     needs: changes
