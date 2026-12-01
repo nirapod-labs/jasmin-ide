@@ -69,8 +69,6 @@ and `Jasmin: Show server log` opens the `Jasmin IDE` output channel.
 | `jasminIde.server.args` | `[]` | Extra arguments for the server. |
 | `jasminIde.diagnostics.delay` | `250` | Milliseconds to wait after a change before checking again, from 50 to 1000. |
 | `jasminIde.trace.server` | `"off"` | Protocol trace in the output channel: `off`, `messages` or `verbose`. |
-| `jasminIde.arch` | `"x86-64"` | Sent to the server, which doesn't use it yet: the project file decides. |
-| `jasminIde.include` | `{}` | The same, for named include paths. |
 
 The extension warns once when its version and the server's differ. If another
 extension claims `.jazz` and nothing is highlighted, add:
@@ -97,44 +95,72 @@ yours:
 }
 ```
 
-`binary.arguments` and `binary.env` are passed as given. Of the
-initialization options only `diagnostics.delay` has an effect today; `arch`
-and `include` are sent and not used. The server starts with your shell's
-environment, so an opam switch or `JASMINPATH` set there is visible to it.
+`binary.arguments` and `binary.env` go to the server as given, and
+`diagnostics.delay` is its only initialization option. The server starts with
+your shell's environment, so it sees an opam switch or `JASMINPATH` set
+there.
 
-## The project file
+## Projects
 
-A file named `jasmin.project` describes a project. For each document the
-server uses the nearest one above it, so one workspace can hold several
-projects. It's an INI file; every key is optional:
+A project needs no configuration. For each entry the server works out the two
+things `jasminc` takes on its command line.
 
-```ini
-[jasmin]
-# The target, as jasminc -arch names it.
-arch = x86-64
-call_conv = linux
-include = LIB = src/lib
-include = ARCH = src/lib/x86_64
-entry = src/main.jazz
+**Architecture.** A folder or file name in the entry's path decides it.
+
+| Architecture | Names |
+|---|---|
+| x86-64 | `x86_64`, `x86-64`, `amd64`, `x64`, `avx`, `avx2`, `avx512`, `sse`, `sse4`, `bmi`, `bmi2`, `shani`, `sha-ni`, `intel` |
+| armv8a | `aarch64`, `arm64`, `armv8`, `armv8a`, `armv8-a`, `neon`, `a64` |
+| arm-m4 | `m4`, `arm-m4`, `cortex-m4`, `armv7m`, `armv7-m`, `thumb` |
+| riscv | `riscv`, `risc-v`, `rv32`, `rv32im`, `rv32imc`, `rv64` |
+
+A name counts as a whole folder name or a part split by `-`, `_` or `.`, so
+`x86_64-avx2.jazz` and `src/aarch64/` both count. A bare `arm` names nothing.
+With no such name, the intrinsics the code calls decide. Code that has neither
+is checked as x86-64, `jasminc`'s default.
+
+**Include paths.** `from NAME require "f.jinc"` binds `NAME` to the project
+folder that holds every file required through it. When several folders do, an
+entry named for an architecture takes the folder named for it, and a portable
+entry takes the one named for none. A remaining tie goes to the folder that
+shares most name parts with the entry, so `units/x86_64-avx2.jazz` gets
+`src/x86_64/avx2` over `src/x86_64/shani`.
+
+A `.jinc` file takes both from the entry it is checked in.
+
+### `jasmin.json`
+
+Put a `jasmin.json` at the project root for anything the tree can't say. Every
+field is optional.
+
+```jsonc
+{
+  "jasmin": ">=2026.09",
+  "entry": ["units/*.jazz"],
+  "dependencies": {
+    // A library beside the project.
+    "Keccak": "../libjade/src/fips202",
+    // One folder per architecture.
+    "Word": { "x86-64": "../word-intel", "armv8a": "../word-arm" }
+  }
+}
 ```
 
-- `arch` is `x86-64` (the default), `arm-m4`, `armv8a` or `riscv`.
-- `call_conv` is `linux` (the default) or `windows`.
-- `include` binds one name for `from NAME require`, written `NAME = PATH`.
-  Repeat it for each name.
-- `entry` names the project's entry file. Without it every `.jazz` file under
-  the project file's directory is an entry.
+| Field | Default | Meaning |
+|---|---|---|
+| `jasmin` | any version | Compiler versions the code needs. A bare version is a minimum, and `>=2026.03 <2026.10` is a range. |
+| `entry` | every `.jazz` file | Files to compile, as paths or globs with `*`, `?` and `**`. Use it to leave out tests that must fail. |
+| `dependencies` | inferred | Folder for each `from NAME`, for libraries outside the project. A name can take one folder per architecture. |
 
-Paths are relative to the project file's directory. Comments are whole lines
-starting with `#` or `;`. A bad key or value is left at its default and the
-rest of the file is still read; these problems aren't shown in the editor yet.
-The names in the `JASMINPATH` environment variable (`NAME=PATH`, separated by
-`:`) are bound after the project's own, as the compiler binds them after its
-`-I` options.
+Paths are relative to `jasmin.json`, and the file takes `//` and `/* */`
+comments. Each source file uses the nearest `jasmin.json` above it, so a
+folder with its own is a separate project.
 
-`jasmin-lsp check` doesn't read these keys. It uses `--arch`, `--call-conv`
-and `-I`, and the project file's directory only as the place to look for
-entries.
+`JASMINPATH` binds after `dependencies`, as it does for `jasminc`. The server
+infers a folder only for a name neither of them binds.
+
+`jasmin-lsp check` infers nothing. It takes `--arch`, `--call-conv` and `-I`,
+like `jasminc`.
 
 ## How a `.jinc` file is checked
 
@@ -143,8 +169,8 @@ checking it alone reports errors that aren't real. An entry file is checked
 on its own. Any other file is checked in the context of the first entry that
 requires it, directly or through other files: the entry is typed up to that
 `require`, and the file is typed in that environment. A file no entry
-requires is checked on its own. Entries are searched under the nearest
-project file's directory, or the workspace root when there is none.
+requires is checked on its own. The server looks for entries under the
+nearest `jasmin.json`, or under the workspace root without one.
 
 ## Known limits
 
@@ -159,6 +185,10 @@ project file's directory, or the workspace root when there is none.
   could keep are still typed.
 - The server speaks the Jasmin version it was built against. Another version
   with different syntax needs a server built against it.
+- The editor doesn't show which architecture and folders the server picked.
+  Problems in `jasmin.json` show only as far as its schema checks them.
+- Without a folder name or an intrinsic to go by, code is checked as x86-64,
+  even code written for another architecture. Name the folder or the file.
 
 ## When something is wrong
 

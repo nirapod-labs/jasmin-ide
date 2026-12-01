@@ -13,7 +13,7 @@ body:
     id: input
     attributes:
       label: Jasmin input
-      description: The smallest file that shows the problem, and the jasmin.project file if you use one.
+      description: The smallest file that shows the problem, and the jasmin.json file if you use one.
       render: text
   - type: input
     id: server
