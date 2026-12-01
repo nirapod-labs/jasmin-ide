@@ -99,7 +99,7 @@ largest files. Timings mean something only on an idle machine, so
 
 | Job | Checks | Rerun locally |
 |---|---|---|
-| `lint` | version files, workflows, `Signed-off-by` on every commit | `make version-check workflows STRICT=1` |
+| `lint` | version files and workflows | `make version-check workflows STRICT=1` |
 | `server` | build, format, tests and a corpus smoke run, on Linux x86-64, Linux arm64 and macOS, and on OCaml 5.3 with the newest packages | `make build bench-build fmt test` |
 | `oracle` | the comparisons with `jasminc` | `make oracle parity parity-uses calls intrinsics intrinsic-arity fuzz STRICT=1` |
 | `vscode` | the TextMate grammar over the corpus, and the extension in a VS Code window | `make editor-code editor-vscode STRICT=1` |

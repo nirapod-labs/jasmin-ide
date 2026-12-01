@@ -99,5 +99,4 @@ A test that isn't ready is removed, not skipped.
 
 ## Commits
 
-One commit changes one part of the tree, has one subject line, and carries a
-`Signed-off-by` trailer (`git commit -s`).
+One commit changes one part of the tree and has one subject line.
