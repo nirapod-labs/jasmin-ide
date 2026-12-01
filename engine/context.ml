@@ -268,7 +268,7 @@ let of_file ~entries ~idirs ~read file =
   let file = normalise file in
   if is_entry ~entries file then alone file
   else
-    let rec walk ~seen path =
+    let rec walk ~idirs ~seen path =
       if List.exists (fun seen_path -> equal seen_path path) seen then None
       else
         let seen = path :: seen in
@@ -277,7 +277,7 @@ let of_file ~entries ~idirs ~read file =
           | required :: rest -> (
               if equal required file then Some [ path; file ]
               else
-                match walk ~seen required with
+                match walk ~idirs ~seen required with
                 | Some chain -> Some (path :: chain)
                 | None -> each rest)
         in
@@ -286,7 +286,7 @@ let of_file ~entries ~idirs ~read file =
     let rec from_entries = function
       | [] -> alone file
       | entry :: rest -> (
-          match walk ~seen:[] entry with
+          match walk ~idirs:(idirs entry) ~seen:[] entry with
           | Some chain -> { file; entry = Some entry; chain }
           | None -> from_entries rest)
     in

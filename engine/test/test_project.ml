@@ -1,9 +1,6 @@
-(* The project file, [jasmin.project]: what the parser reads, and what it says
-   about a line that is wrong.
-
-   Every problem is a diagnostic on the project file itself, at the line that
-   is wrong, so every test that expects one also pins its span: which bytes it
-   covers and which line they are on. *)
+(* The project file, [jasmin.json], and what the engine infers when a field is
+   not set. Every problem is a diagnostic on the project file itself, so every
+   test that expects one also pins the bytes it covers. *)
 
 let failures = ref 0
 
@@ -23,8 +20,8 @@ let contains text fragment =
   in
   fragment_length = 0 || from 0
 
-(* The bytes of the first [fragment] in [text]: for the cases where the span
-   indexes the file the reader holds, byte-order mark included. *)
+(* The bytes of the first [fragment] in [text], byte-order mark included,
+   which is how a span counts them. *)
 let span text fragment =
   let text_length = String.length text in
   let fragment_length = String.length fragment in
@@ -73,7 +70,7 @@ let span_on_line text ~line fragment =
   in
   from start
 
-(* The span a problem must have: exactly [fragment], on [line]. *)
+(* Fails unless the span covers exactly [fragment] on [line]. *)
 let check_span name text ~line fragment (actual : Jide_lang.Span.t) =
   match span_on_line text ~line fragment with
   | Some expected when actual = expected -> ()
@@ -114,8 +111,8 @@ let check_messages name (loaded : Jide_engine.Project.loaded) expected =
       (String.concat "; " expected)
       (String.concat "; " actual))
 
-(* One problem, with exactly [message], covering [fragment] on [line]: a second
-   problem, none, or a span elsewhere fails the test. *)
+(* Fails unless there is exactly one problem, with [message], covering
+   [fragment] on [line]. *)
 let check_problem name text (loaded : Jide_engine.Project.loaded) ~line
     ~fragment ~message =
   check_messages name loaded [ message ];
@@ -130,13 +127,9 @@ let path_of root name = Filename.concat root name
 let arch name = Option.get (Jide_jasmin.Adapter.arch_of_string name)
 let x86_64 = arch "x86-64"
 let arm_m4 = arch "arm-m4"
-let riscv = arch "riscv"
-let linux = Option.get (Jide_jasmin.Adapter.call_conv_of_string "linux")
-let windows = Option.get (Jide_jasmin.Adapter.call_conv_of_string "windows")
 
-(* The name the adapter gave an architecture, read back through the same table
-   the project file is checked against, because the type is the library's and
-   has no printer here. *)
+(* The name of an architecture. The library's type has no printer here, so
+   the name comes back through the adapter's own table. *)
 let name_of_arch arch =
   match
     List.find_opt
@@ -148,8 +141,8 @@ let name_of_arch arch =
 
 let lines = String.concat "\n"
 
-(* The files a test makes, as a relative path and its text; [None] makes a
-   directory. Every root is removed when the tests end. *)
+(* The files a test makes, each a relative path and its text. [None] makes a
+   folder. [cleanup] removes every root when the tests end. *)
 let roots = ref []
 
 let write path text =
@@ -195,624 +188,299 @@ let cleanup () =
   List.iter remove_tree !roots;
   roots := []
 
-(* A complete example project file, byte for byte, comments and blank lines
-   included. Its tree holds [src/main.jazz], [src/shared] and [lib/x86_64],
-   which is what makes the include paths and the entry checkable. *)
+let armv8a = arch "armv8a"
+
+let one_problem name text (loaded : Jide_engine.Project.loaded) ~line ~fragment
+    ~message ~severity =
+  check_problem name text loaded ~line ~fragment ~message;
+  check (name ^ ": severity")
+    (match loaded.problems with
+    | [ problem ] -> problem.Jide_engine.Project.severity = severity
+    | _ -> false)
+
+let error = Jide_lang.Diagnostic.Error
+let warning = Jide_lang.Diagnostic.Warning
+
+(* A project file that uses every field, with comments. *)
 let worked_example =
-  {|# crypto/jasmin.project
-
-[jasmin]
-# The target this project is written for. Values are the ones the linked
-# compiler accepts; `jasminc -arch help` in a shell lists them.
-arch = x86-64
-
-call_conv = linux
-
-# Where `from NAME require "…"` looks. Repeat the key to bind several names.
-include = LIB = lib/x86_64
-include = SHARED = src/shared
-
-# The file whose environment a bare `.jinc` should be read in. Optional: a
-# `.jazz` file opened on its own needs no entry.
-entry = src/main.jazz
+  {|// The compiler this code is written for.
+{
+  "jasmin": ">=2026.09",
+  "entry": ["units/*.jazz", "extra/main.jazz"],
+  /* Where `from NAME require` looks. */
+  "dependencies": {
+    "Keccak": "../outside/fips202",
+    "Word": { "x86-64": "src/x86_64", "armv8a": "src/aarch64" }
+  }
+}
 |}
 
-let worked_example_tree =
-  [
-    (file_name, Some worked_example);
-    ("src/main.jazz", Some "");
-    ("src/primitives/aead.jazz", Some "");
-    ("src/shared/common.jinc", Some "");
-    ("lib/x86_64/intrinsics.jinc", Some "");
-    ("lib/arm/intrinsics.jinc", Some "");
-  ]
-
 let test_the_worked_example () =
-  let root = make worked_example_tree in
-  let path = path_of root file_name in
-  let loaded = load path in
-  check "worked: the name the walk looks for"
-    (String.equal file_name "jasmin.project");
-  check "worked: no problem" (loaded.problems = []);
-  check "worked: the file it came from" (loaded.path = Some path);
-  check "worked: no byte-order mark" (loaded.bom = 0);
-  check "worked: the text as written" (loaded.text = worked_example);
-  let (project : Jide_engine.Project.t) = loaded.project in
-  check "worked: the architecture" (project.arch = Some x86_64);
-  check "worked: the calling convention" (project.call_conv = Some linux);
-  check "worked: both include names, in file order, resolved"
-    (project.idirs
+  let root =
+    make
+      [
+        ("project/" ^ file_name, Some worked_example);
+        ("project/units/x86_64-avx2.jazz", Some "");
+        ("project/units/aarch64.jazz", Some "");
+        ("project/units/notes.txt", Some "");
+        ("project/extra/main.jazz", Some "");
+        ("project/src/x86_64", None);
+        ("project/src/aarch64", None);
+        ("outside/fips202", None);
+      ]
+  in
+  let loaded = load (path_of root ("project/" ^ file_name)) in
+  check_messages "worked example: no problem" loaded [];
+  let project = path_of root "project" in
+  let p = loaded.project in
+  check "worked example: the entries, glob first, each once"
+    (p.entries
     = [
-        ("LIB", path_of root "lib/x86_64"); ("SHARED", path_of root "src/shared");
+        path_of project "units/aarch64.jazz";
+        path_of project "units/x86_64-avx2.jazz";
+        path_of project "extra/main.jazz";
       ]);
-  check "worked: the entry, resolved"
-    (project.entries = [ path_of root "src/main.jazz" ]);
-  check "worked: no diagnostic for the reader"
-    (Jide_engine.Project.diagnostics ~uri:"file:///p" loaded = []);
-  (* A file one directory down finds the same project, and one that sits two
-     directories down finds it by walking up. *)
-  let below = load_above (path_of root "src/primitives") in
-  check "worked: found from a nested directory" (below.path = Some path);
-  check "worked: the nested document gets the same record"
-    (below.project = project)
+  check "worked example: a folder outside the project"
+    (Jide_engine.Project.idirs p ~arch:x86_64
+    = [
+        ("Keccak", path_of root "outside/fips202");
+        ("Word", path_of project "src/x86_64");
+      ]);
+  check "worked example: the folder for armv8a"
+    (List.assoc_opt "Word" (Jide_engine.Project.idirs p ~arch:armv8a)
+    = Some (path_of project "src/aarch64"));
+  check "worked example: an architecture the name does not list"
+    (not (List.mem_assoc "Word" (Jide_engine.Project.idirs p ~arch:arm_m4)))
 
-let test_a_minimal_file () =
-  let loaded = parse "" in
-  check "empty: no problem" (loaded.problems = []);
-  check "empty: nothing set" (loaded.project = Jide_engine.Project.empty);
-  check "empty: no text" (loaded.text = "");
-  check "empty: no byte-order mark" (loaded.bom = 0);
-  let loaded = parse (lines [ "[jasmin]" ]) in
-  check "section alone: no problem" (loaded.problems = []);
-  check "section alone: nothing set" (loaded.project = Jide_engine.Project.empty)
+let test_an_empty_file () =
+  List.iter
+    (fun text ->
+      let loaded = parse text in
+      check_messages ("empty: " ^ String.escaped text) loaded [];
+      check "empty: the defaults" (loaded.project = Jide_engine.Project.empty))
+    [ ""; "  \n"; "// nothing yet\n"; "{}"; "/* a */ { /* b */ }\n" ]
 
-let test_the_two_values () =
-  let text = lines [ "[jasmin]"; "arch = arm-m4"; "call_conv = windows" ] in
-  let loaded = parse text in
-  check "values: no problem" (loaded.problems = []);
-  let (project : Jide_engine.Project.t) = loaded.project in
-  check "values: the architecture" (project.arch = Some arm_m4);
-  check "values: the calling convention" (project.call_conv = Some windows)
+let test_a_syntax_error () =
+  let text = lines [ "{"; "  \"entry\": [\"a.jazz\",]"; "}" ] in
+  one_problem "trailing comma" text (parse text) ~line:2 ~fragment:"]"
+    ~message:"a comma before `]`. Remove it" ~severity:error;
+  let text = {|{ "entry" 1 }|} in
+  one_problem "missing colon" text (parse text) ~line:1 ~fragment:"1"
+    ~message:"expected `:`" ~severity:error;
+  let text = "{ /* open" in
+  one_problem "open comment" text (parse text) ~line:1 ~fragment:"/*"
+    ~message:"this comment has no closing `*/`" ~severity:error
 
-(* The malformed project files, one test for each kind of problem. *)
+let test_an_unknown_field () =
+  let text = lines [ "{"; "  \"arch\": \"x86-64\""; "}" ] in
+  one_problem "unknown field" text (parse text) ~line:2 ~fragment:"\"arch\""
+    ~message:
+      "unknown field `arch`. The fields are `jasmin`, `entry` and \
+       `dependencies`"
+    ~severity:error;
+  let text = {|{ "$schema": "https://example.org/s.json" }|} in
+  check_messages "a schema link is not a field" (parse text) []
 
-let test_an_unknown_architecture () =
+let test_a_field_given_twice () =
+  let text =
+    lines [ "{"; "  \"entry\": \"a.jazz\","; "  \"entry\": \"b.jazz\""; "}" ]
+  in
+  check_problem "field twice" text (parse text) ~line:3 ~fragment:"\"entry\""
+    ~message:"`entry` appears twice"
+
+let test_the_top_level_is_an_object () =
+  let text = {|["a.jazz"]|} in
+  one_problem "a list" text (parse text) ~line:1 ~fragment:text
+    ~message:"a project file holds one object, not a list" ~severity:error
+
+let test_a_missing_folder () =
+  let root = make [ ("lib", None) ] in
   let text =
     lines
       [
-        "[jasmin]";
-        "# a commented-out key is not read";
-        "arch = cortex-m4";
-        "call_conv = linux";
+        "{";
+        "  \"dependencies\": {";
+        "    \"A\": \"lib\",";
+        "    \"B\": \"nope\"";
+        "  }";
+        "}";
       ]
   in
-  let loaded = parse text in
-  check_problem "bad arch" text loaded ~line:3 ~fragment:"cortex-m4"
+  write (path_of root file_name) text;
+  let loaded = load (path_of root file_name) in
+  one_problem "missing folder" text loaded ~line:4 ~fragment:"\"nope\""
+    ~message:"`nope` is not a folder" ~severity:error;
+  check "missing folder: the good one stays"
+    (loaded.project.dependencies
+    = [ ("A", Jide_engine.Project.Folder (path_of root "lib")) ])
+
+let test_a_bad_dependency () =
+  let text = {|{ "dependencies": { "Lib.Word": "lib" } }|} in
+  one_problem "dotted name" text (parse text) ~line:1 ~fragment:"\"Lib.Word\""
     ~message:
-      (Printf.sprintf "unknown architecture: cortex-m4 (known: %s)"
-         (String.concat ", " Jide_jasmin.Adapter.arch_names));
-  check "bad arch: every name the adapter knows is listed"
-    (List.for_all
-       (contains (one_message loaded))
-       Jide_jasmin.Adapter.arch_names);
-  let (project : Jide_engine.Project.t) = loaded.project in
-  check "bad arch: no architecture is set" (project.arch = None);
-  check "bad arch: the rest of the file is still read"
-    (project.call_conv = Some linux)
+      "`Lib.Word` can't follow `from` in a require. A name is letters, digits \
+       and `_`, and doesn't start with a digit"
+    ~severity:error;
+  let text = {|{ "dependencies": { "W": { "arm": "a" } } }|} in
+  one_problem "unknown architecture" text (parse text) ~line:1
+    ~fragment:"\"arm\""
+    ~message:
+      "unknown architecture `arm`. Use one of `x86-64`, `arm-m4`, `armv8a` or \
+       `riscv`"
+    ~severity:error;
+  let text = {|{ "dependencies": { "W": 3 } }|} in
+  one_problem "a number" text (parse text) ~line:1 ~fragment:"3"
+    ~message:"`W` takes a folder as a string, not a number" ~severity:error;
+  let text = {|{ "dependencies": ["lib"] }|} in
+  one_problem "a list" text (parse text) ~line:1 ~fragment:{|["lib"]|}
+    ~message:
+      "`dependencies` takes an object that maps names to folders, not a list"
+    ~severity:error
 
-let test_a_bad_calling_convention () =
-  let text = lines [ "[jasmin]"; "call_conv = plan9" ] in
-  let loaded = parse text in
-  check_problem "bad call conv" text loaded ~line:2 ~fragment:"plan9"
-    ~message:"unknown calling convention: plan9 (known: linux, windows)";
-  check "bad call conv: nothing is set"
-    ((loaded.project : Jide_engine.Project.t).call_conv = None)
-
-let test_an_include_without_an_inner_equal () =
-  let text = lines [ "[jasmin]"; "include = LIB" ] in
-  let loaded = parse text in
-  check_problem "include without an inner =" text loaded ~line:2 ~fragment:"LIB"
-    ~message:"expected key = value";
-  check "include without an inner =: nothing is bound"
-    ((loaded.project : Jide_engine.Project.t).idirs = [])
-
-let test_an_unknown_key () =
-  let text = lines [ "[jasmin]"; "arch = x86-64"; "nonsense = 1" ] in
-  let loaded = parse text in
-  check_problem "unknown key" text loaded ~line:3 ~fragment:"nonsense"
-    ~message:"unknown key: nonsense";
-  check "unknown key: the known key still applies"
-    ((loaded.project : Jide_engine.Project.t).arch = Some x86_64);
-  (* The JSON schema's version field is gone with the JSON: it is a key this
-     parser does not know, and a typo is why unknown keys are refused. *)
-  let text = lines [ "[jasmin]"; "version = 1" ] in
-  let loaded = parse text in
-  check_problem "the version key is unknown" text loaded ~line:2
-    ~fragment:"version" ~message:"unknown key: version"
-
-let test_a_missing_entry () =
-  let text = lines [ "[jasmin]"; "entry = src/missing.jazz" ] in
-  let root = make [ (file_name, Some text) ] in
+let test_entries () =
+  let root = make [ ("a.jazz", Some ""); ("t/b.jazz", Some "") ] in
+  let text =
+    lines [ "{"; "  \"entry\": [\"src/*.jazz\", \"gone.jazz\"]"; "}" ]
+  in
+  write (path_of root file_name) text;
   let loaded = load (path_of root file_name) in
-  check_problem "missing entry" text loaded ~line:2 ~fragment:"src/missing.jazz"
-    ~message:"the entry file does not exist";
-  check "missing entry: nothing is recorded"
-    ((loaded.project : Jide_engine.Project.t).entries = [])
+  check_messages "entries: the problems" loaded
+    [
+      "`src/*.jazz` matches no file";
+      "the entry file `gone.jazz` does not exist";
+    ];
+  check "entries: a pattern that matches nothing is a warning"
+    (match loaded.problems with
+    | first :: _ -> first.Jide_engine.Project.severity = warning
+    | [] -> false);
+  write (path_of root file_name) {|{ "entry": "**/*.jazz" }|};
+  check "entries: one string and two stars"
+    ((load (path_of root file_name)).project.entries
+    = [ path_of root "a.jazz"; path_of root "t/b.jazz" ])
 
-let test_an_include_that_is_not_a_directory () =
-  let text = lines [ "[jasmin]"; "include = LIB = notes.txt" ] in
-  let root = make [ (file_name, Some text); ("notes.txt", Some "a note") ] in
-  let loaded = load (path_of root file_name) in
-  check_problem "include that is a file" text loaded ~line:2
-    ~fragment:"LIB = notes.txt" ~message:"include LIB is not a directory";
-  check "include that is a file: nothing is bound"
-    ((loaded.project : Jide_engine.Project.t).idirs = [])
+let test_the_compiler_version () =
+  let version =
+    List.hd
+      (List.rev (String.split_on_char ' ' Jide_jasmin.Adapter.jasmin_version))
+  in
+  check_messages "version: met" (parse {|{ "jasmin": ">=2020.01" }|}) [];
+  let text = {|{ "jasmin": ">=9999.1" }|} in
+  one_problem "version: not met" text (parse text) ~line:1
+    ~fragment:{|">=9999.1"|}
+    ~message:
+      ("this project asks for Jasmin `>=9999.1`, and this server uses Jasmin "
+     ^ version)
+    ~severity:warning;
+  let text = {|{ "jasmin": "latest" }|} in
+  one_problem "version: unreadable" text (parse text) ~line:1
+    ~fragment:{|"latest"|}
+    ~message:"`latest` is not a version constraint. Write one like `>=2026.09`"
+    ~severity:error;
+  let satisfies constraint_ version =
+    Jide_engine.Project.satisfies ~constraint_ version
+  in
+  check "satisfies: a bare version is a minimum"
+    (satisfies "2026.09" "2026.09.0" = Some true);
+  check "satisfies: a range"
+    (satisfies ">=2026.03 <2026.10" "2026.09.0+dev" = Some true);
+  check "satisfies: above the range"
+    (satisfies ">=2026.03 <2026.09" "2026.09.0" = Some false);
+  check "satisfies: equal" (satisfies "=2026.09.0" "2026.09" = Some true);
+  check "satisfies: nothing to read" (satisfies "" "2026.09" = None)
 
-let test_a_missing_file () =
-  let root = make [] in
-  let loaded = load (path_of root file_name) in
-  check "missing: no problem" (loaded.problems = []);
-  check "missing: no file" (loaded.path = None);
-  check "missing: no text" (loaded.text = "");
-  check "missing: the defaults apply"
-    (loaded.project = Jide_engine.Project.empty);
-  check "missing: no diagnostic"
-    (Jide_engine.Project.diagnostics ~uri:"file:///p" loaded = [])
+let test_globs () =
+  let matches pattern path = Jide_engine.Project.glob_matches ~pattern path in
+  check "glob: one folder" (matches "units/*.jazz" "units/a.jazz");
+  check "glob: not deeper" (not (matches "units/*.jazz" "units/x/a.jazz"));
+  check "glob: two stars, no folder" (matches "**/*.jazz" "a.jazz");
+  check "glob: two stars, deep" (matches "src/**/*.jazz" "src/a/b/c.jazz");
+  check "glob: a question mark" (matches "a?.jazz" "ab.jazz");
+  check "glob: a literal path" (matches "./x/a.jazz" "x/a.jazz");
+  check "glob: the extension counts" (not (matches "*.jazz" "a.jinc"))
 
-(* A file that is there and cannot be read is not the same thing as a file that
-   is not there: the first is reported, the second is the ordinary case the
-   test above pins. A directory is the case no permission bit can make
-   readable. *)
+let test_a_bom () =
+  let body = {|{ "arch": 1 }|} in
+  let text = "\xEF\xBB\xBF" ^ body in
+  let loaded = parse text in
+  check "bom: the text has no mark" (loaded.text = body);
+  check "bom: the span counts the mark"
+    (one_span loaded = Option.get (span text {|"arch"|}))
+
 let test_an_unreadable_file () =
   let root = make [ (file_name, None) ] in
   let path = path_of root file_name in
   let loaded = load path in
   check "unreadable: one problem" (List.length (messages loaded) = 1);
-  check "unreadable: the message says it cannot be read"
-    (contains (one_message loaded) "cannot be read");
-  check "unreadable: the file it came from" (loaded.path = Some path);
-  check "unreadable: no text" (loaded.text = "");
+  check "unreadable: the message says it can't read the file"
+    (contains (one_message loaded) "can't read");
   check "unreadable: the defaults apply"
-    (loaded.project = Jide_engine.Project.empty);
-  check "unreadable: it reaches the reader as one error"
-    (match Jide_engine.Project.diagnostics ~uri:"file:///p" loaded with
-    | [ diagnostic ] ->
-        diagnostic.Jide_lang.Diagnostic.code = Some "project"
-        && diagnostic.Jide_lang.Diagnostic.severity = Jide_lang.Diagnostic.Error
-    | _ -> false);
-  (* A file whose permission bits are gone. A process that may override the
-     mode, or a filesystem that does not enforce it, still reads it; the
-     directory case above then carries the rule, and this one says it was
-     skipped. *)
-  let other =
-    make [ (file_name, Some (lines [ "[jasmin]"; "arch = arm-m4" ])) ]
-  in
-  let file = path_of other file_name in
-  Unix.chmod file 0o000;
-  let readable =
-    match In_channel.with_open_bin file In_channel.input_all with
-    | _ -> true
-    | exception Sys_error _ -> false
-  in
-  (if readable then
-     Printf.printf
-       "note: the permission case is skipped; a file with no permission bit is \
-        still readable here\n\
-        %!"
-   else
-     let loaded = load file in
-     check "unreadable by permission: one problem"
-       (List.length (messages loaded) = 1);
-     check "unreadable by permission: the file is remembered"
-       (loaded.path = Some file);
-     check "unreadable by permission: the defaults apply"
-       (loaded.project = Jide_engine.Project.empty));
-  Unix.chmod file 0o600
-
-let test_repeated_include_accumulates () =
-  let text =
-    lines
-      [
-        "[jasmin]";
-        "include = A = lib";
-        "";
-        "include = B = lib/b";
-        "include = C = lib";
-      ]
-  in
-  let root = make [ (file_name, Some text); ("lib", None); ("lib/b", None) ] in
-  let loaded = load (path_of root file_name) in
-  check "repeated include: no problem" (loaded.problems = []);
-  check "repeated include: every binding, in file order, resolved"
-    ((loaded.project : Jide_engine.Project.t).idirs
-    = [
-        ("A", path_of root "lib");
-        ("B", path_of root "lib/b");
-        ("C", path_of root "lib");
-      ])
-
-let test_a_repeated_entry_is_refused () =
-  let text = lines [ "[jasmin]"; "entry = a.jazz"; "entry = b.jazz" ] in
-  let root =
-    make [ (file_name, Some text); ("a.jazz", Some ""); ("b.jazz", Some "") ]
-  in
-  let loaded = load (path_of root file_name) in
-  check_problem "repeated entry" text loaded ~line:3 ~fragment:"entry"
-    ~message:"entry is given twice (line 2, then line 3)";
-  check "repeated entry: the first one stands"
-    ((loaded.project : Jide_engine.Project.t).entries
-    = [ path_of root "a.jazz" ])
-
-let test_a_repeated_architecture_is_refused () =
-  let text = lines [ "[jasmin]"; "arch = x86-64"; "arch = riscv" ] in
-  let loaded = parse text in
-  check_problem "repeated arch" text loaded ~line:3 ~fragment:"arch"
-    ~message:"arch is given twice (line 2, then line 3)";
-  check "repeated arch: the first one stands"
-    ((loaded.project : Jide_engine.Project.t).arch = Some x86_64)
-
-let test_comments_and_blank_lines () =
-  let text =
-    lines
-      [
-        "[jasmin]";
-        "";
-        "# arch = arm-m4";
-        "; call_conv = windows";
-        "";
-        "  \t";
-        "arch = x86-64";
-        "";
-      ]
-  in
-  let loaded = parse text in
-  check "comments: no problem" (loaded.problems = []);
-  let (project : Jide_engine.Project.t) = loaded.project in
-  check "comments: the comment is not a key" (project.arch = Some x86_64);
-  check "comments: a commented-out value is not read" (project.call_conv = None)
-
-(* A comment is a whole line, so a [#] inside a value is part of the value: a
-   path holding one stays usable, and there is no trailing comment to eat it. *)
-let test_a_hash_inside_a_value () =
-  let text = lines [ "[jasmin]"; "entry = a#b.jazz" ] in
-  let loaded = parse text in
-  check "hash in a value: no problem" (loaded.problems = []);
-  check "hash in a value: the whole value"
-    ((loaded.project : Jide_engine.Project.t).entries = [ "a#b.jazz" ])
-
-let test_a_bom () =
-  let text = "\xEF\xBB\xBF[jasmin]\narch = x86-64\n" in
-  let loaded = parse text in
-  check "bom: no problem" (loaded.problems = []);
-  check "bom: three bytes removed" (loaded.bom = 3);
-  check "bom: the text has no mark" (loaded.text = "[jasmin]\narch = x86-64\n");
-  check "bom: the architecture is read"
-    ((loaded.project : Jide_engine.Project.t).arch = Some x86_64);
-  (* The diagnostic's span indexes the file, not the text the parser saw. *)
-  let text = "\xEF\xBB\xBF[jasmin]\nnonsense = 1\n" in
-  let loaded = parse text in
-  check_messages "bom: the unknown key" loaded [ "unknown key: nonsense" ];
-  check "bom: the span is three bytes further on"
-    (one_span loaded = Option.get (span text "nonsense"))
-
-let test_a_line_that_is_not_a_key () =
-  let text = "this is not a project file\n" in
-  let loaded = parse text in
-  check_problem "not a key" text loaded ~line:1
-    ~fragment:"this is not a project file" ~message:"expected key = value";
-  check "not a key: the defaults apply"
     (loaded.project = Jide_engine.Project.empty)
 
-let test_an_unknown_section () =
-  let text = lines [ "[editor]"; "arch = x86-64" ] in
-  let loaded = parse text in
-  check_problem "unknown section" text loaded ~line:1 ~fragment:"editor"
-    ~message:"unknown section: editor (only [jasmin] is read)";
-  check "unknown section: the key inside it is not read"
-    ((loaded.project : Jide_engine.Project.t).arch = None)
-
-(* The section is optional: the file carries one project's settings, and a key
-   written above the header belongs to it. *)
-let test_the_section_is_optional () =
-  let loaded = parse "arch = x86-64\n" in
-  check "no section: no problem" (loaded.problems = []);
-  check "no section: the key is read"
-    ((loaded.project : Jide_engine.Project.t).arch = Some x86_64)
-
-let test_crlf () =
-  let text = "[jasmin]\r\narch = x86-64\r\n\r\ncall_conv = windows\r\n" in
-  let loaded = parse text in
-  check "crlf: no problem" (loaded.problems = []);
-  let (project : Jide_engine.Project.t) = loaded.project in
-  check "crlf: the architecture" (project.arch = Some x86_64);
-  check "crlf: the calling convention" (project.call_conv = Some windows)
-
-(* Paths are relative to the directory holding the file, never to the
-   directory of the file being analysed: the project file here is two
-   directories above the document. *)
-let test_a_path_beside_a_nested_directory () =
+let test_the_walk () =
   let root =
     make
       [
-        (file_name, Some (lines [ "[jasmin]"; "include = SHARED = lib/shared" ]));
-        ("lib/shared", None);
-        ("src/deep", None);
-      ]
-  in
-  let loaded = load_above (path_of root "src/deep") in
-  check "nested: no problem" (loaded.problems = []);
-  check "nested: the file above it" (loaded.path = Some (path_of root file_name));
-  check "nested: the include path is the project file's own directory"
-    ((loaded.project : Jide_engine.Project.t).idirs
-    = [ ("SHARED", path_of root "lib/shared") ])
-
-let test_the_walk_finds_a_file_three_directories_up () =
-  let root =
-    make
-      [
-        (file_name, Some (lines [ "[jasmin]"; "arch = riscv" ])); ("a/b/c", None);
-      ]
-  in
-  let deep = path_of root "a/b/c" in
-  check "walk: the file three directories up"
-    (find_above deep = Some (path_of root file_name));
-  let loaded = load_above deep in
-  check "walk: its architecture, three directories up"
-    ((loaded.project : Jide_engine.Project.t).arch = Some riscv)
-
-let test_the_walk_stops_at_the_nearest () =
-  let root =
-    make
-      [
-        (file_name, Some (lines [ "[jasmin]"; "arch = arm-m4" ]));
-        ("a/jasmin.project", Some (lines [ "[jasmin]"; "arch = riscv" ]));
+        (file_name, Some {|{ "entry": "x.jazz" }|});
+        ("x.jazz", Some "");
+        ("a/" ^ file_name, Some "{}");
         ("a/b/c", None);
+        ("lonely", None);
       ]
   in
-  let deep = path_of root "a/b/c" in
-  check "nearest: the file in the directory above"
-    (find_above deep = Some (path_of root "a/jasmin.project"));
-  check "nearest: it stops at the nearest of the two"
-    (((load_above deep).project : Jide_engine.Project.t).arch = Some riscv);
-  check "nearest: the outer one is still there for its own tree"
-    (((load_above root).project : Jide_engine.Project.t).arch = Some arm_m4)
+  check "walk: the nearest file"
+    (find_above (path_of root "a/b/c") = Some (path_of root ("a/" ^ file_name)));
+  check "walk: the outer file for its own tree"
+    ((load_above root).project.entries = [ path_of root "x.jazz" ]);
+  let other = make [ ("deep/er", None) ] in
+  check "walk: none above"
+    (load_above (path_of other "deep/er") = Jide_engine.Project.absent)
 
-(* A directory with no project file above it is the ordinary case. *)
-let test_no_project_file_above () =
-  let root = make [ ("lonely/deep", None) ] in
-  let deep = path_of root "lonely/deep" in
-  (match find_above deep with
-  | None -> ()
-  | Some path ->
+(* The inference rules on their own. *)
+
+let test_archs_of_path () =
+  let archs path =
+    List.map name_of_arch (Jide_engine.Infer.archs_of_path path)
+  in
+  let expect path names =
+    let got = archs path in
+    if got <> names then (
       incr failures;
-      Printf.printf "FAIL no file above: the walk found %s\n%!" path);
-  let loaded = load_above deep in
-  check "no file above: no problem" (loaded.problems = []);
-  check "no file above: no file" (loaded.path = None);
-  check "no file above: no text" (loaded.text = "");
-  check "no file above: the defaults apply"
-    (loaded.project = Jide_engine.Project.empty);
-  check "no file above: no diagnostic"
-    (Jide_engine.Project.diagnostics ~uri:"file:///p" loaded = [])
+      Printf.printf "FAIL arch of %s: got [%s]\n%!" path (String.concat " " got))
+  in
+  expect "units/x86_64-avx2.jazz" [ "x86-64" ];
+  expect "src/avx2/sha256.jazz" [ "x86-64" ];
+  expect "aarch64/neon/k.jinc" [ "armv8a" ];
+  expect "arm64-scalar.jazz" [ "armv8a" ];
+  expect "m4/src/add.jazz" [ "arm-m4" ];
+  expect "cortex-m4/a.jazz" [ "arm-m4" ];
+  expect "riscv/rv32im/a.jazz" [ "riscv" ];
+  expect "arm/a.jazz" [];
+  expect "src/sha256.jazz" [];
+  expect "x86_64/aarch64.jazz" [ "x86-64"; "armv8a" ]
 
-(* The engine, which is what a document is analysed under. *)
+let test_intrinsics () =
+  let names =
+    Jide_engine.Infer.intrinsics_of_text
+      "// #VPXOR_256\n\
+       fn f() { a = #VPADD_8u32(b, c); #declassify d = e; s = \"#X\"; }\n\
+       /* #ADDS */ #[inline] fn g() { x = #VPADD_8u32(y, z); }"
+  in
+  check "intrinsics: the calls, once, without the compiler's own"
+    (names = [ "VPADD_8u32" ]);
+  let arch names =
+    Option.map name_of_arch (Jide_engine.Infer.arch_of_intrinsics names)
+  in
+  check "intrinsics: an x86 vector instruction"
+    (arch [ "VPADD_8u32"; "VPSHUFB_256" ] = Some "x86-64");
+  check "intrinsics: none" (arch [] = None);
+  check "intrinsics: unknown to every table" (arch [ "NOTANINTRINSIC" ] = None)
 
-let test_the_engine_reads_the_project () =
-  let root =
-    make
-      [
-        ( file_name,
-          Some
-            (lines
-               [
-                 "[jasmin]";
-                 "arch = arm-m4";
-                 "call_conv = windows";
-                 "include = A = lib";
-               ]) );
-        ("lib", None);
-      ]
-  in
-  let path = path_of root file_name in
-  let engine = Jide_engine.Engine.create () in
-  Jide_engine.Engine.set_root engine (Some root);
-  let settings = Jide_engine.Engine.settings engine in
-  check "engine: the architecture reaches the settings"
-    (settings.Jide_engine.Engine.arch = arm_m4);
-  check "engine: the calling convention reaches the settings"
-    (settings.call_conv = windows);
-  check "engine: the include path reaches the settings"
-    (settings.idirs = [ ("A", path_of root "lib") ]);
-  check "engine: no problem" (Jide_engine.Engine.project_diagnostics engine = []);
-  check "engine: the file is remembered"
-    (match Jide_engine.Engine.project engine with
-    | Some loaded -> loaded.Jide_engine.Project.path = Some path
-    | None -> false);
-  (* Without a root the defaults are back. *)
-  Jide_engine.Engine.set_root engine None;
-  check "engine: no root, the defaults"
-    (Jide_engine.Engine.settings engine = Jide_engine.Engine.default_settings)
+(* What reaches the check for a document. *)
 
-let test_the_engine_reports_an_unreadable_project () =
-  let root = make [ (file_name, None) ] in
-  let path = path_of root file_name in
-  let engine = Jide_engine.Engine.create () in
-  Jide_engine.Engine.set_root engine (Some root);
-  check "engine unreadable: one diagnostic"
-    (List.length (Jide_engine.Engine.project_diagnostics engine) = 1);
-  check "engine unreadable: the defaults apply"
-    (Jide_engine.Engine.settings engine = Jide_engine.Engine.default_settings);
-  check "engine unreadable: the file is remembered"
-    (match Jide_engine.Engine.project engine with
-    | Some loaded -> loaded.Jide_engine.Project.path = Some path
-    | None -> false);
-  check "engine unreadable: a check still runs"
-    (Jide_engine.Engine.open_document engine ~uri:"file:///tmp/c.jazz"
-       ~version:1 ~text:"fn f(reg u32 a) -> reg u32 { return a; }";
-     match Jide_engine.Engine.check engine ~uri:"file:///tmp/c.jazz" with
-     | Some analysis -> analysis.Jide_engine.Engine.diagnostics = []
-     | None -> false)
-
-(* An unknown name in the file must never reach the library's setters: the
-   defaults apply instead, and the check still runs. *)
-let test_an_unknown_architecture_never_reaches_the_settings () =
-  let root =
-    make
-      [
-        ( file_name,
-          Some (lines [ "[jasmin]"; "arch = mips"; "call_conv = plan9" ]) );
-      ]
-  in
-  let engine = Jide_engine.Engine.create () in
-  Jide_engine.Engine.set_root engine (Some root);
-  check "refused arch: the settings keep the default"
-    (Jide_engine.Engine.settings engine = Jide_engine.Engine.default_settings);
-  check "refused arch: two diagnostics"
-    (List.length (Jide_engine.Engine.project_diagnostics engine) = 2);
-  Jide_engine.Engine.open_document engine ~uri:"file:///tmp/a.jazz" ~version:1
-    ~text:"fn f(reg u32 a) -> reg u32 { return a; }";
-  check "refused arch: a check still runs"
-    (match Jide_engine.Engine.check engine ~uri:"file:///tmp/a.jazz" with
-    | Some analysis -> analysis.Jide_engine.Engine.diagnostics = []
-    | None -> false)
-
-(* The project is the one above the document, so this document has to be under
-   the project file: a document elsewhere is under no project and gets the
-   defaults, which is the walk's whole point. The three values the file sets
-   are the three the adapter's own entry point takes, so the test captures all
-   three: a project file that reached the settings but not the check would be
-   a file that changes nothing. *)
-let test_the_settings_reach_the_checker () =
-  let seen = ref None in
-  let check_captures ~context:_ ~arch ~call_conv ~file:_ ~text:_ ~idirs =
-    seen := Some (arch, call_conv, idirs);
-    {
-      Jide_jasmin.Adapter.diagnostics = [];
-      warnings = [];
-      facts = Jide_jasmin.Facts.empty;
-      required = [];
-    }
-  in
-  let root =
-    make
-      [
-        ( file_name,
-          Some
-            (lines
-               [
-                 "[jasmin]";
-                 "arch = arm-m4";
-                 "call_conv = windows";
-                 "include = LIB = src";
-               ]) );
-        ("src", None);
-        ("src/b.jazz", Some "fn f() -> reg u32 { return 0; }\n");
-      ]
-  in
-  let file = path_of root "src/b.jazz" in
-  let uri = Jide_lang.Uri.to_string (Jide_lang.Uri.of_path file) in
-  let engine = Jide_engine.Engine.create ~check:check_captures () in
-  Jide_engine.Engine.set_root engine (Some root);
-  Jide_engine.Engine.open_document engine ~uri ~version:1
-    ~text:"fn f() -> reg u32 { return 0; }";
-  ignore (Jide_engine.Engine.check engine ~uri);
-  check "the check: the project file's architecture"
-    (match !seen with Some (arch, _, _) -> arch = arm_m4 | None -> false);
-  check "the check: the project file's calling convention"
-    (match !seen with
-    | Some (_, call_conv, _) -> call_conv = windows
-    | None -> false);
-  check "the check: the project file's include paths"
-    (match !seen with
-    | Some (_, _, idirs) -> idirs = [ ("LIB", path_of root "src") ]
-    | None -> false)
-
-(* The snapshot a completion reads carries the architecture the document was
-   analysed under, so an intrinsic answer is the document's own. *)
-let test_the_snapshot_carries_the_architecture () =
-  let root =
-    make [ (file_name, Some (lines [ "[jasmin]"; "arch = arm-m4" ])) ]
-  in
-  let file = path_of root "c.jazz" in
-  let uri = Jide_lang.Uri.to_string (Jide_lang.Uri.of_path file) in
-  let engine = Jide_engine.Engine.create () in
-  Jide_engine.Engine.set_root engine (Some root);
-  Jide_engine.Engine.open_document engine ~uri ~version:1
-    ~text:"fn f() -> reg u32 { return 0; }";
-  ignore (Jide_engine.Engine.check engine ~uri);
-  check "snapshot: the architecture is the project's"
-    (match Jide_engine.Engine.snapshot engine ~uri with
-    | Some snapshot -> snapshot.Jide_engine.Engine.arch = arm_m4
-    | None -> false)
-
-(* The include paths have to reach the compiler's own include option, not just
-   the engine's record: the compiler is what decides that
-   [from LIB require "x.jinc"] names [lib/x.jinc]. Both engines below check the
-   same text with the real adapter, and the only difference between them is
-   the project file above the document. *)
-let test_the_include_paths_reach_the_compiler () =
-  let source =
-    "from LIB require \"x.jinc\"\n\
-     fn f(reg u32 a) -> reg u32 {\n\
-    \  return a;\n\
-     }\n"
-  in
-  let files =
-    [
-      ("lib/x.jinc", Some "fn inc(reg u32 x) -> reg u32 {\n  return x;\n}\n");
-      ("src/b.jazz", Some source);
-    ]
-  in
-  let with_project =
-    make
-      ((file_name, Some (lines [ "[jasmin]"; "include = LIB = lib" ])) :: files)
-  in
-  let without_project = make files in
-  let diagnostics root =
-    let file = path_of root "src/b.jazz" in
-    let uri = Jide_lang.Uri.to_string (Jide_lang.Uri.of_path file) in
-    let engine = Jide_engine.Engine.create () in
-    Jide_engine.Engine.set_root engine (Some root);
-    Jide_engine.Engine.open_document engine ~uri ~version:1 ~text:source;
-    match Jide_engine.Engine.check engine ~uri with
-    | Some analysis -> analysis.Jide_engine.Engine.diagnostics
-    | None -> []
-  in
-  let said diagnostics =
-    String.concat "; "
-      (List.map
-         (fun (diagnostic : Jide_lang.Diagnostic.t) ->
-           diagnostic.Jide_lang.Diagnostic.message)
-         diagnostics)
-  in
-  let bound = said (diagnostics with_project) in
-  let unbound = said (diagnostics without_project) in
-  check
-    (Printf.sprintf
-       "include paths: the compiler reads the bound name (said: %s)" bound)
-    (bound = "");
-  check
-    (Printf.sprintf
-       "include paths: without the binding the name is refused (said: %s)"
-       unbound)
-    (contains unbound "LIB")
-
-(* A document is analysed under the nearest project file above it, so two
-   documents in one workspace may be under two different projects and the
-   document below the inner file never sees the outer one. *)
-let test_the_nearest_project_file_decides_for_a_document () =
-  let root =
-    make
-      [
-        (file_name, Some (lines [ "[jasmin]"; "arch = x86-64" ]));
-        ("inner/jasmin.project", Some (lines [ "[jasmin]"; "arch = arm-m4" ]));
-        ("inner/a.jazz", Some "");
-        ("b.jazz", Some "");
-      ]
-  in
+let captured () =
   let seen = ref [] in
-  let check_captures ~context:_ ~arch ~call_conv:_ ~file ~text:_ ~idirs:_ =
-    seen := (Filename.basename file, name_of_arch arch) :: !seen;
+  let check_captures ~context:_ ~arch ~call_conv:_ ~file ~text:_ ~idirs =
+    seen := (Filename.basename file, (name_of_arch arch, idirs)) :: !seen;
     {
       Jide_jasmin.Adapter.diagnostics = [];
       warnings = [];
@@ -820,50 +488,147 @@ let test_the_nearest_project_file_decides_for_a_document () =
       required = [];
     }
   in
+  (seen, check_captures)
+
+let open_and_check engine root name =
+  let file = path_of root name in
+  let uri = Jide_lang.Uri.to_string (Jide_lang.Uri.of_path file) in
+  let text =
+    match In_channel.with_open_bin file In_channel.input_all with
+    | text -> text
+    | exception Sys_error _ -> ""
+  in
+  Jide_engine.Engine.open_document engine ~uri ~version:1 ~text;
+  match Jide_engine.Engine.check engine ~uri with
+  | Some analysis -> analysis.Jide_engine.Engine.diagnostics
+  | None -> []
+
+let test_the_architecture_comes_from_the_tree () =
+  let root =
+    make
+      [
+        ( "m4/add.jazz",
+          Some "fn f() -> reg u32 { reg u32 r; r = 1; return r; }\n" );
+        ( "vec.jazz",
+          Some
+            "fn f(reg u256 a b) -> reg u256 { reg u256 c; c = #VPADD_8u32(a, \
+             b); return c; }\n" );
+        ( "plain.jazz",
+          Some "fn f() -> reg u32 { reg u32 r; r = 1; return r; }\n" );
+      ]
+  in
+  let seen, check_captures = captured () in
   let engine = Jide_engine.Engine.create ~check:check_captures () in
   Jide_engine.Engine.set_root engine (Some root);
-  let check_file name =
-    let file = path_of root name in
-    let uri = Jide_lang.Uri.to_string (Jide_lang.Uri.of_path file) in
-    Jide_engine.Engine.open_document engine ~uri ~version:1
-      ~text:"fn f() -> reg u32 { return 0; }";
-    ignore (Jide_engine.Engine.check engine ~uri)
-  in
-  check_file "inner/a.jazz";
-  check_file "b.jazz";
-  check "nearest project: the inner document is under the inner file"
-    (List.assoc_opt "a.jazz" !seen = Some "arm-m4");
-  check "nearest project: the outer document is under the outer file"
-    (List.assoc_opt "b.jazz" !seen = Some "x86-64");
-  check "nearest project: the root reports its own file"
-    (match Jide_engine.Engine.project engine with
-    | Some loaded ->
-        loaded.Jide_engine.Project.path = Some (path_of root file_name)
+  List.iter
+    (fun name -> ignore (open_and_check engine root name))
+    [ "m4/add.jazz"; "vec.jazz"; "plain.jazz" ];
+  let arch_of name = Option.map fst (List.assoc_opt name !seen) in
+  check "tree: a folder name" (arch_of "add.jazz" = Some "arm-m4");
+  check "tree: the intrinsics" (arch_of "vec.jazz" = Some "x86-64");
+  check "tree: the default" (arch_of "plain.jazz" = Some "x86-64");
+  check "tree: the reason is kept"
+    (match
+       Jide_engine.Engine.inferred engine
+         ~uri:
+           (Jide_lang.Uri.to_string
+              (Jide_lang.Uri.of_path (path_of root "m4/add.jazz")))
+     with
+    | Some (_, inferred) ->
+        inferred.Jide_engine.Infer.arch_reason = "from the name `m4`"
     | None -> false)
 
-(* A key followed by an equals and nothing else names a mistake the cases
-   above do not cover: the value the key needs is missing, and the line is
-   where it is missing. *)
-let test_a_key_with_no_value () =
-  let text = lines [ "[jasmin]"; "arch =" ] in
-  let loaded = parse text in
-  check_problem "key with no value" text loaded ~line:2 ~fragment:"arch ="
-    ~message:"arch needs a value";
-  check "key with no value: nothing is set"
-    ((loaded.project : Jide_engine.Project.t).arch = None);
-  (* A line with no equals at all is the other shape of the same mistake, and
-     it has a message of its own. *)
-  let text = lines [ "[jasmin]"; "call_conv" ] in
-  let loaded = parse text in
-  check_problem "line with no equals" text loaded ~line:2 ~fragment:"call_conv"
-    ~message:"expected key = value"
+let test_folders_come_from_the_tree () =
+  let root =
+    make
+      [
+        ("src/common/util.jinc", Some "");
+        ("src/x86_64/word.jinc", Some "");
+        ("src/aarch64/word.jinc", Some "");
+        ("src/avx2/k.jinc", Some "");
+        ("src/shani/k.jinc", Some "");
+        ( "units/aarch64.jazz",
+          Some
+            "from Common require \"util.jinc\"\n\
+             from Word require \"word.jinc\"\n" );
+        ( "units/x86_64-avx2.jazz",
+          Some "from Word require \"word.jinc\"\nfrom K require \"k.jinc\"\n" );
+        ("units/none.jazz", Some "from Gone require \"gone.jinc\"\n");
+      ]
+  in
+  let seen, check_captures = captured () in
+  let engine = Jide_engine.Engine.create ~check:check_captures () in
+  Jide_engine.Engine.set_root engine (Some root);
+  List.iter
+    (fun name -> ignore (open_and_check engine root name))
+    [ "units/aarch64.jazz"; "units/x86_64-avx2.jazz"; "units/none.jazz" ];
+  let idirs name =
+    Option.value ~default:[] (Option.map snd (List.assoc_opt name !seen))
+  in
+  check "folders: the only one"
+    (List.assoc_opt "Common" (idirs "aarch64.jazz")
+    = Some (path_of root "src/common"));
+  check "folders: the one named for the architecture"
+    (List.assoc_opt "Word" (idirs "aarch64.jazz")
+    = Some (path_of root "src/aarch64"));
+  check "folders: x86-64 for the other entry"
+    (List.assoc_opt "Word" (idirs "x86_64-avx2.jazz")
+    = Some (path_of root "src/x86_64"));
+  check "folders: named like the entry"
+    (List.assoc_opt "K" (idirs "x86_64-avx2.jazz")
+    = Some (path_of root "src/avx2"));
+  check "folders: none leaves the name unbound" (idirs "none.jazz" = [])
 
-(* The compiler binds the named include paths of JASMINPATH after its own
-   [-I] options, so a document with no project file reads [from LIB require]
-   through it: the check, the context walk and the resolver all get the
-   binding. The variable is set in this process, so this test runs last and
-   leaves it set. *)
-let test_jasminpath_reaches_the_compiler_and_the_resolver () =
+let test_a_jinc_takes_its_entry_settings () =
+  let root =
+    make
+      [
+        ("src/aarch64/word.jinc", Some "");
+        ("src/x86_64/word.jinc", Some "");
+        ("src/common.jinc", Some "from Word require \"word.jinc\"\n");
+        ("units/aarch64.jazz", Some "require \"../src/common.jinc\"\n");
+      ]
+  in
+  let seen, check_captures = captured () in
+  let engine = Jide_engine.Engine.create ~check:check_captures () in
+  Jide_engine.Engine.set_root engine (Some root);
+  ignore (open_and_check engine root "src/common.jinc");
+  check "jinc: the entry's architecture and folder"
+    (match List.assoc_opt "common.jinc" !seen with
+    | Some (arch, idirs) ->
+        arch = "armv8a"
+        && List.assoc_opt "Word" idirs = Some (path_of root "src/aarch64")
+    | None -> false)
+
+let test_the_project_binds_first () =
+  let root =
+    make
+      [
+        ("project/lib/x.jinc", Some "");
+        ("other/x.jinc", Some "");
+        ( "project/" ^ file_name,
+          Some {|{ "dependencies": { "LIB": { "x86-64": "../other" } } }|} );
+        ("project/a.jazz", Some "from LIB require \"x.jinc\"\n");
+        ("project/m4/b.jazz", Some "from LIB require \"x.jinc\"\n");
+      ]
+  in
+  let seen, check_captures = captured () in
+  let engine = Jide_engine.Engine.create ~check:check_captures () in
+  let project = path_of root "project" in
+  Jide_engine.Engine.set_root engine (Some project);
+  ignore (open_and_check engine project "a.jazz");
+  ignore (open_and_check engine project "m4/b.jazz");
+  let lib name =
+    Option.bind (List.assoc_opt name !seen) (fun (_, idirs) ->
+        List.assoc_opt "LIB" idirs)
+  in
+  check "project: its folder for x86-64"
+    (lib "a.jazz" = Some (path_of root "other"));
+  check "project: inference for an architecture it does not list"
+    (lib "b.jazz" = Some (path_of project "lib"))
+
+(* The real compiler accepts an inferred binding. *)
+let test_an_inferred_binding_reaches_the_compiler () =
   let source =
     "from LIB require \"x.jinc\"\n\
      fn f(reg u32 a) -> reg u32 {\n\
@@ -879,72 +644,62 @@ let test_jasminpath_reaches_the_compiler_and_the_resolver () =
         ("src/b.jazz", Some source);
       ]
   in
-  let analyse () =
-    let file = path_of root "src/b.jazz" in
-    let uri = Jide_lang.Uri.to_string (Jide_lang.Uri.of_path file) in
-    let engine = Jide_engine.Engine.create () in
-    Jide_engine.Engine.set_root engine (Some root);
-    Jide_engine.Engine.open_document engine ~uri ~version:1 ~text:source;
-    let diagnostics =
-      match Jide_engine.Engine.check engine ~uri with
-      | Some analysis -> analysis.Jide_engine.Engine.diagnostics
-      | None -> []
-    in
-    let reached =
-      match Jide_engine.Engine.snapshot engine ~uri with
-      | Some snapshot ->
-          List.exists
-            (fun (index : Jide_engine.Index.t) ->
-              Filename.basename index.Jide_engine.Index.file = "x.jinc")
-            (Jide_engine.Resolve.files snapshot.Jide_engine.Engine.resolve)
-      | None -> false
-    in
-    (diagnostics, reached)
+  let engine = Jide_engine.Engine.create () in
+  Jide_engine.Engine.set_root engine (Some root);
+  check "compiler: the inferred name is read"
+    (open_and_check engine root "src/b.jazz" = [])
+
+(* Only the project file or JASMINPATH can bind a library outside the
+   project. The test sets the variable in this process, so it runs last. *)
+let test_a_library_outside_the_project () =
+  let source =
+    "from LIB require \"x.jinc\"\n\
+     fn f() -> reg u32 { reg u32 r; r = inc(); return r; }\n"
   in
-  let unbound, unreached = analyse () in
-  check "JASMINPATH: without it the name is unknown" (unbound <> []);
-  check "JASMINPATH: without it the resolver does not reach the file"
-    (not unreached);
-  Unix.putenv "JASMINPATH" ("LIB=" ^ path_of root "lib");
-  let bound, reached = analyse () in
-  check "JASMINPATH: the check reads the bound name" (bound = []);
-  check "JASMINPATH: the resolver reaches the file through it" reached
+  let root =
+    make
+      [
+        ( "outside/x.jinc",
+          Some "fn inc() -> reg u32 { reg u32 r; r = 1; return r; }\n" );
+        ("app/b.jazz", Some source);
+      ]
+  in
+  let app = path_of root "app" in
+  let analyse () =
+    let engine = Jide_engine.Engine.create () in
+    Jide_engine.Engine.set_root engine (Some app);
+    open_and_check engine app "b.jazz"
+  in
+  check "outside: unknown without a binding" (analyse () <> []);
+  write (path_of app file_name) {|{ "dependencies": { "LIB": "../outside" } }|};
+  check "outside: the project file binds it" (analyse () = []);
+  Sys.remove (path_of app file_name);
+  Unix.putenv "JASMINPATH" ("LIB=" ^ path_of root "outside");
+  check "outside: JASMINPATH binds it" (analyse () = [])
 
 let () =
   test_the_worked_example ();
-  test_a_minimal_file ();
-  test_the_two_values ();
-  test_an_unknown_architecture ();
-  test_a_bad_calling_convention ();
-  test_an_include_without_an_inner_equal ();
-  test_an_unknown_key ();
-  test_a_missing_entry ();
-  test_an_include_that_is_not_a_directory ();
-  test_a_missing_file ();
-  test_an_unreadable_file ();
-  test_repeated_include_accumulates ();
-  test_a_repeated_entry_is_refused ();
-  test_a_repeated_architecture_is_refused ();
-  test_comments_and_blank_lines ();
-  test_a_hash_inside_a_value ();
+  test_an_empty_file ();
+  test_a_syntax_error ();
+  test_an_unknown_field ();
+  test_a_field_given_twice ();
+  test_the_top_level_is_an_object ();
+  test_a_missing_folder ();
+  test_a_bad_dependency ();
+  test_entries ();
+  test_the_compiler_version ();
+  test_globs ();
   test_a_bom ();
-  test_a_line_that_is_not_a_key ();
-  test_a_key_with_no_value ();
-  test_an_unknown_section ();
-  test_the_section_is_optional ();
-  test_crlf ();
-  test_a_path_beside_a_nested_directory ();
-  test_the_walk_finds_a_file_three_directories_up ();
-  test_the_walk_stops_at_the_nearest ();
-  test_no_project_file_above ();
-  test_the_engine_reads_the_project ();
-  test_the_engine_reports_an_unreadable_project ();
-  test_the_snapshot_carries_the_architecture ();
-  test_an_unknown_architecture_never_reaches_the_settings ();
-  test_the_settings_reach_the_checker ();
-  test_the_include_paths_reach_the_compiler ();
-  test_the_nearest_project_file_decides_for_a_document ();
-  test_jasminpath_reaches_the_compiler_and_the_resolver ();
+  test_an_unreadable_file ();
+  test_the_walk ();
+  test_archs_of_path ();
+  test_intrinsics ();
+  test_the_architecture_comes_from_the_tree ();
+  test_folders_come_from_the_tree ();
+  test_a_jinc_takes_its_entry_settings ();
+  test_the_project_binds_first ();
+  test_an_inferred_binding_reaches_the_compiler ();
+  test_a_library_outside_the_project ();
   cleanup ();
   if !failures = 0 then print_endline "all project tests passed"
   else (

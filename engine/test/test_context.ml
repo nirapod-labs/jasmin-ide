@@ -40,7 +40,9 @@ let with_directory files test =
   result
 
 let uri_of path = Jide_lang.Uri.to_string (Jide_lang.Uri.of_path path)
-let context = Jide_engine.Context.of_file
+
+let context ~entries ~idirs =
+  Jide_engine.Context.of_file ~entries ~idirs:(fun _ -> idirs)
 
 (* Three files: an entry that requires one included file, which requires
    another. *)
@@ -293,7 +295,7 @@ let engine_with files test =
 (* The project file the engine walks up to. The name comes from the interface,
    so a test cannot go on passing against a file the parser stopped reading. *)
 let project_with_entry =
-  (Jide_engine.Project.file_name, "[jasmin]\nentry = entry.jazz\n")
+  (Jide_engine.Project.file_name, {|{ "entry": "entry.jazz" }|})
 
 let test_the_engine_reads_the_project_entries () =
   engine_with (three_files @ [ project_with_entry ])
@@ -413,7 +415,7 @@ let test_the_engine_searches_the_project_root () =
   let lib_text = "type word = u32\n" in
   with_directory
     [
-      (Jide_engine.Project.file_name, "[jasmin]\n");
+      (Jide_engine.Project.file_name, "{}\n");
       ( "entry.jazz",
         "require \"sub/lib.jinc\"\nfn main() -> reg u32 { return 0; }\n" );
     ]

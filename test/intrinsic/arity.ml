@@ -17,9 +17,9 @@
    - The table part takes every spelling the table accepts: each name with
      each of its suffixes, and the bare name where the table takes it, plus
      four names the compiler types by a rule of its own and two names the table
-     does not hold. Each spelling is written in a document under a
-     [jasmin.project] that names the architecture; the engine analyses the
-     document, and [Complete.signature_help] is asked at the call with the
+     does not hold. Each spelling goes into a document in a folder named for
+     the architecture, which is how the engine infers it. The engine analyses
+     the document, and [Complete.signature_help] is asked at the call with the
      snapshot's own architecture, which is the value the server passes.
 
    - The corpus part takes every intrinsic call in the [.jazz] and [.jinc]
@@ -310,15 +310,12 @@ let rec remove_tree path =
     Unix.rmdir path)
   else Sys.remove path
 
-(* The server's answer to every spelling of one architecture. The document is
-   written under its own project, so the engine analyses it as the server
-   would, and each call is asked with the snapshot's own architecture. *)
+(* The server's answer to every spelling of one architecture. The document
+   sits in a folder named for the architecture, so the engine infers it as the
+   server would. Each call is asked with the snapshot's own architecture. *)
 let server_answers ~control ~root ~arch (spellings : spelling list) =
   let directory = Filename.concat root arch in
   if not (Sys.file_exists directory) then Sys.mkdir directory 0o700;
-  let project = Filename.concat directory Project.file_name in
-  Out_channel.with_open_text project (fun channel ->
-      Printf.fprintf channel "[jasmin]\narch = %s\n" arch);
   let path = Filename.concat directory "probe.jazz" in
   let buffer = Buffer.create 65536 in
   Buffer.add_string buffer "fn probe() {\n  reg u64 x;\n";

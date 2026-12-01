@@ -1,22 +1,21 @@
-Completion after a hash answers with the intrinsics of the architecture the
-document is analysed under. A project file in the document's directory names
-that architecture; a document with none gets the default, x86-64. The two
-documents hold the same text, so only the project file differs. Each name
+Completion after a hash offers the intrinsics of the document's
+architecture. A document in the folder `m4` is arm-m4. A document whose path
+and code name no architecture is x86-64, the default. The two documents hold
+the same text, so only the folder differs. Each name
 is printed as a count and by its presence, never as the whole list, and the
 paths are the test's own, so nothing machine-specific is recorded.
 
-  $ mkdir -p arm x86
-  $ printf '[jasmin]\narch = arm-m4\n' > arm/jasmin.project
-  $ printf 'fn f(reg u32 a) -> reg u32 {\n  reg u32 r;\n  r = #\n  return r;\n}\n' > arm/intrinsics.jazz
-  $ cp arm/intrinsics.jazz x86/intrinsics.jazz
+  $ mkdir -p m4 x86
+  $ printf 'fn f(reg u32 a) -> reg u32 {\n  reg u32 r;\n  r = #\n  return r;\n}\n' > m4/intrinsics.jazz
+  $ cp m4/intrinsics.jazz x86/intrinsics.jazz
   $ cat > session.txt <<EOF
   > {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}
   > 
-  > {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://$PWD/arm/intrinsics.jazz","languageId":"jasmin-crypto","version":1,"text":"fn f(reg u32 a) -> reg u32 {\n  reg u32 r;\n  r = #\n  return r;\n}\n"}}}
+  > {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://$PWD/m4/intrinsics.jazz","languageId":"jasmin-crypto","version":1,"text":"fn f(reg u32 a) -> reg u32 {\n  reg u32 r;\n  r = #\n  return r;\n}\n"}}}
   > 
   > {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://$PWD/x86/intrinsics.jazz","languageId":"jasmin-crypto","version":1,"text":"fn f(reg u32 a) -> reg u32 {\n  reg u32 r;\n  r = #\n  return r;\n}\n"}}}
   > 
-  > {"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":"file://$PWD/arm/intrinsics.jazz"},"position":{"line":2,"character":7}}}
+  > {"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":"file://$PWD/m4/intrinsics.jazz"},"position":{"line":2,"character":7}}}
   > 
   > {"jsonrpc":"2.0","id":3,"method":"textDocument/completion","params":{"textDocument":{"uri":"file://$PWD/x86/intrinsics.jazz"},"position":{"line":2,"character":7}}}
   > 
