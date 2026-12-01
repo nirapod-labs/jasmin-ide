@@ -295,7 +295,7 @@ let resolve t path =
   match root t with
   | None -> Error "no workspace root is set"
   | Some root when Filename.is_relative root ->
-      Error (Printf.sprintf "the workspace root is not absolute: %s" root)
+      Error (Printf.sprintf "the workspace root `%s` is not absolute" root)
   | Some root ->
       let root = normalize_absolute root in
       let absolute =
@@ -395,7 +395,7 @@ let parsed_snapshot t ~uri =
   | Some analysis
     when List.exists
            (fun (diagnostic : Jide_lang.Diagnostic.t) ->
-             diagnostic.code = Some "parse")
+             Jide_lang.Diagnostic.is_parse_failure diagnostic)
            analysis.diagnostics -> (
       match Hashtbl.find_opt t.parsed_snapshots (key_of uri) with
       | Some snapshot -> Some snapshot
@@ -436,17 +436,14 @@ let max_bytes = 8 * 1024 * 1024
 let blank_span = Jide_lang.Span.make ~start_byte:0 ~end_byte:0
 
 let internal_diagnostic message =
-  Jide_lang.Diagnostic.make ~code:"internal"
+  Jide_lang.Diagnostic.make ~code:Jide_lang.Code.analysis_failed
     ~severity:Jide_lang.Diagnostic.Error blank_span message
 
 let size_diagnostic =
-  Jide_lang.Diagnostic.make ~code:"size" ~severity:Jide_lang.Diagnostic.Error
-    blank_span
+  Jide_lang.Diagnostic.make ~code:Jide_lang.Code.file_too_large
+    ~severity:Jide_lang.Diagnostic.Error blank_span
     (Printf.sprintf
        "the document is larger than %d bytes, so it is not analysed" max_bytes)
-
-let shift_span ~bom (span : Jide_lang.Span.t) =
-  if bom = 0 then span else Jide_lang.Span.shift span bom
 
 (* A warning carries a line number starting at 1 and byte columns counted
    from the start of that line, as the compiler prints them. The line index
@@ -467,10 +464,13 @@ let warning_span ~(text : string) ~bom (warning : Jide_jasmin.Warnings.t) =
       bom
 
 let diagnostic_of_warning ~text ~bom (warning : Jide_jasmin.Warnings.t) =
-  Jide_lang.Diagnostic.make ~code:"warning"
+  Jide_lang.Diagnostic.make ~code:warning.Jide_jasmin.Warnings.code
+    ~source:warning.Jide_jasmin.Warnings.source
+    ~related:warning.Jide_jasmin.Warnings.related
     ~severity:Jide_lang.Diagnostic.Warning
-    (warning_span ~text ~bom warning)
+    (warning_span ~text ~bom:0 warning)
     warning.Jide_jasmin.Warnings.message
+  |> fun diagnostic -> Jide_lang.Diagnostic.shift diagnostic bom
 
 let rank (diagnostic : Jide_lang.Diagnostic.t) =
   match diagnostic.Jide_lang.Diagnostic.severity with
@@ -483,13 +483,7 @@ let compare_diagnostics a b =
   | order -> order
 
 let shift_diagnostic ~bom (diagnostic : Jide_lang.Diagnostic.t) =
-  if bom = 0 then diagnostic
-  else
-    {
-      diagnostic with
-      Jide_lang.Diagnostic.span =
-        shift_span ~bom diagnostic.Jide_lang.Diagnostic.span;
-    }
+  Jide_lang.Diagnostic.shift diagnostic bom
 
 let diagnostics_of_check ?(bom = 0) ~file ~text
     (result : Jide_jasmin.Adapter.check_result) =
@@ -527,6 +521,27 @@ let required_uri t ~(document : Document.t) (file : string) =
   | Some open_document -> Document.uri open_document
   | None -> uri
 
+(* The uri a related place in another file is published under: the one the
+   client opened the file with, when it has it open, so the editor finds the
+   place in the buffer it shows and not in a second copy of the file named by
+   a different spelling. *)
+let respell_related t (diagnostic : Jide_lang.Diagnostic.t) =
+  let respell (related : Jide_lang.Diagnostic.related) =
+    match related.place with
+    | Jide_lang.Diagnostic.Elsewhere { uri; start; stop } -> (
+        match Hashtbl.find_opt t.documents (key_of uri) with
+        | Some open_document ->
+            {
+              related with
+              place =
+                Jide_lang.Diagnostic.Elsewhere
+                  { uri = Document.uri open_document; start; stop };
+            }
+        | None -> related)
+    | Jide_lang.Diagnostic.Here _ -> related
+  in
+  { diagnostic with related = List.map respell diagnostic.related }
+
 (* The files the check reached through a [require] that hold an error, each
    under the uri it is published by. The diagnostics are sorted as the
    document's are, so a caller publishes one file's set in source order. *)
@@ -539,7 +554,7 @@ let required_of_check t ~(document : Document.t)
         text = entry.Jide_jasmin.Adapter.text;
         diagnostics =
           List.stable_sort compare_diagnostics
-            entry.Jide_jasmin.Adapter.diagnostics;
+            (List.map (respell_related t) entry.Jide_jasmin.Adapter.diagnostics);
       })
     result.Jide_jasmin.Adapter.required
 
@@ -904,7 +919,8 @@ let analyse t ~uri (document : Document.t) key =
             ~call_conv:settings.call_conv ~file ~text:body ~idirs:settings.idirs
         with
         | result ->
-            ( diagnostics_of_check ~bom ~file ~text:body result,
+            ( List.map (respell_related t)
+                (diagnostics_of_check ~bom ~file ~text:body result),
               result.Jide_jasmin.Adapter.facts,
               required_of_check t ~document result )
         | exception exn ->
@@ -950,7 +966,7 @@ let check t ~uri =
             not
               (List.exists
                  (fun (diagnostic : Jide_lang.Diagnostic.t) ->
-                   diagnostic.code = Some "parse")
+                   Jide_lang.Diagnostic.is_parse_failure diagnostic)
                  analysis.diagnostics)
           then Hashtbl.replace t.parsed_snapshots (key_of uri) analysis.snapshot;
           t.analysis_count <- t.analysis_count + 1;

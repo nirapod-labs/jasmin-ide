@@ -110,7 +110,7 @@ page. CI sets `STRICT=1`, so a step that would skip fails instead.
 
 | Workflow | Runs | Does |
 |---|---|---|
-| `build.yml` | on every push and pull request | the jobs in the next table |
+| `build.yml` | on a push to `main` and on every pull request | the jobs in the next table |
 | `nightly.yml` | every day at 03:00 UTC | every corpus comparison, the context corpus, 30 minutes of fuzzing and a dry run of the release build |
 | `edge.yml` | Mondays at 04:00 UTC | the server against upstream Jasmin `main`, as the next section describes |
 | `release.yml` | on a `v*` tag | the release, as `docs/release.md` describes |
@@ -123,7 +123,7 @@ when each one passed or was skipped. It's the one check a branch rule needs.
 | Job | Checks | Rerun with |
 |---|---|---|
 | `lint` | the version files agree, actionlint and zizmor accept the workflows, and every commit of a pull request has a `Signed-off-by` | `make version-check workflows STRICT=1` |
-| `server` | build, format, tests and a corpus smoke run on Linux x86-64, Linux arm64 and macOS with the locked dependencies, and on Linux with OCaml 5.3 and the newest packages | `make build bench-build fmt test`, then `scripts/corpus-smoke.sh <server> <release tree>` |
+| `server` | build, format, tests and a corpus smoke run on Linux x86-64, Linux arm64 and macOS with the locked dependencies (macOS only for `main` and for a pull request into it), and on Linux with OCaml 5.3 and the newest packages | `make build bench-build fmt test`, then `scripts/corpus-smoke.sh <server> <release tree>` |
 | `oracle` | the corpus comparisons above, against the `jasminc` of the release in `vendor/jasmin.lock` | `make build oracle parity parity-uses calls intrinsics intrinsic-arity fuzz STRICT=1` with `CORPUS` and `JASMINC` |
 | `vscode` | the TextMate grammar over the corpus, and the extension in a VS Code window under `xvfb` | `make editor-code editor-vscode STRICT=1` with `JASMIN_TM_CORPUS` and `JASMIN_LSP` |
 | `zed` | the wasm build, and the queries on the grammar at the commit `editor/zed/extension.toml` pins | `make editor-zed zed-queries STRICT=1` with `JASMIN_GRAMMAR_DIR` |

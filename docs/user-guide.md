@@ -10,7 +10,11 @@ library, so its errors are the compiler's, at the compiler's places.
 - Highlighting, comments and brackets for `.jazz` and `.jinc`, from each
   editor's grammar. These work with the server stopped.
 - Diagnostics for every open document: parse errors, typing errors and the
-  compiler's warnings, checked again a short delay after you stop typing.
+  compiler's warnings, checked again a short delay after you stop typing. Each
+  has a stable code, such as `unknown-variable`, that your editor links to its
+  explanation in [the diagnostics page](diagnostics.md); an unused variable is
+  drawn faded, a deprecated feature struck through, and a duplicate declaration
+  points at the first one.
 - Go to definition, find references, hover and the document outline. Go to
   definition on the path in a `require` opens the file it names.
 - Completion of keywords, types and the names in scope, and signature help

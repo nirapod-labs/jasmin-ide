@@ -50,6 +50,7 @@ type problem = {
   span : Jide_lang.Span.t;
   message : string;
   severity : Jide_lang.Diagnostic.severity;
+  code : Jide_lang.Code.t;  (** the kind of problem, one of the project codes *)
 }
 (** Something wrong in the file, at the bytes it is wrong at. A span counts
     the file's own bytes, byte-order mark included. *)

@@ -128,20 +128,37 @@ let prefix_reason =
   "the position holds the namespace part of a qualified name, not the name it \
    qualifies"
 
+(* A path in a refusal is written from the directory of the document the
+   rename was asked in, as the compiler's own places are in a diagnostic: the
+   reader knows that directory and has no use for the machine's. The server
+   answers one request at a time, so the directory is set for the length of
+   one [prepare] or [rename] and put back. *)
+let document_directory = ref None
+
+let shown path =
+  match !document_directory with
+  | Some directory -> Jide_jasmin.Locate.relative_to ~directory path
+  | None -> path
+
+let with_document (index : Index.t) f =
+  let before = !document_directory in
+  document_directory := Some (Filename.dirname index.Index.file);
+  Fun.protect ~finally:(fun () -> document_directory := before) f
+
 let invalid_reason name =
-  Printf.sprintf "%s is not a valid Jasmin identifier" name
+  Printf.sprintf "`%s` is not a valid Jasmin identifier" name
 
 let reserved_reason name =
   Printf.sprintf
-    "%s is a name the compiler reads as a built-in where it is called, so no \
+    "`%s` is a name the compiler reads as a built-in where it is called, so no \
      function can take it"
     name
 
 let broken_reason path =
   Printf.sprintf
-    "a file the document requires has recovered syntax errors, so no rename is \
-     offered: %s"
-    path
+    "the required file `%s` has recovered syntax errors, so no rename is \
+     offered"
+    (shown path)
 
 (* The document's own errors are not the fault of a file it requires, so the
    message names the document and no path. *)
@@ -150,27 +167,28 @@ let own_broken_reason =
 
 let reparse_reason path =
   Printf.sprintf
-    "the renamed text of %s would not parse into the same names, so no rename \
-     is offered"
-    path
+    "the renamed text of `%s` would not parse into the same names, so no \
+     rename is offered"
+    (shown path)
 
 let unbound_reason name path =
   Printf.sprintf
-    "%s is used in %s with no declaration, and the rename would give it one"
-    name path
+    "`%s` is used in `%s` with no declaration, and the rename would give it one"
+    name (shown path)
 
 let changed_reason name path =
-  Printf.sprintf "the rename would change what %s in %s names" name path
+  Printf.sprintf "the rename would change what `%s` in `%s` names" name
+    (shown path)
 
 let undone_duplicate_reason name (other : Index.declaration) =
   Printf.sprintf
-    "%s is declared twice in one scope (the other is in %s), which the \
+    "`%s` is declared twice in one scope, the other time in `%s`, which the \
      compiler reports, and the rename would change that report"
-    name other.Index.file
+    name (shown other.Index.file)
 
 let collision_reason key (other : Index.declaration) =
-  Printf.sprintf "%s already names a different declaration (%s in %s)" key
-    other.Index.name other.Index.file
+  Printf.sprintf "`%s` already names a different declaration, `%s` in `%s`" key
+    other.Index.name (shown other.Index.file)
 
 (* ------------------------------------------------------------------ *)
 (* The subject: what a rename at a byte would rewrite *)
@@ -335,10 +353,10 @@ let classify (resolution : Resolve.t) ~(file : string)
         in
         Shared
           (Printf.sprintf
-             "%s in %s means %s when it is read into %s and %s when it is read \
-              into %s, so an edit of that file would change both"
-             occurrence.Index.name file target.Index.name (read_into hit_site)
-             meaning (read_into other_site))
+             "`%s` in `%s` means `%s` when it is read into %s and `%s` when it \
+              is read into %s, so an edit of that file would change both"
+             occurrence.Index.name (shown file) target.Index.name
+             (read_into hit_site) meaning (read_into other_site))
 
 (* ------------------------------------------------------------------ *)
 (* The occurrences of one identity, grouped by file *)
@@ -415,10 +433,10 @@ let search ~(resolutions : Resolve.t list) ~(target : Index.declaration) =
             else
               Shared
                 (Printf.sprintf
-                   "%s in %s means %s for one file that reads it and something \
-                    else for another, so an edit of that file would change \
-                    both"
-                   occurrence.Index.name path target.Index.name)
+                   "`%s` in `%s` means `%s` for one file that reads it and \
+                    something else for another, so an edit of that file would \
+                    change both"
+                   occurrence.Index.name (shown path) target.Index.name)
       in
       let occurrences =
         List.filter_map
@@ -690,6 +708,7 @@ let plan ~(index : Index.t) ~(resolve : Resolve.t) ~(files : Resolve.t list)
 
 let prepare ~(files : Resolve.t list) ~(index : Index.t) ~(resolve : Resolve.t)
     ~(byte : int) ~(broken : string -> bool) =
+  with_document index @@ fun () ->
   match plan ~index ~resolve ~files ~byte ~broken with
   | Error reason -> Error reason
   | Ok (subject, _resolutions, _groups) ->
@@ -697,6 +716,7 @@ let prepare ~(files : Resolve.t list) ~(index : Index.t) ~(resolve : Resolve.t)
 
 let rename ~(files : Resolve.t list) ~(index : Index.t) ~(resolve : Resolve.t)
     ~(byte : int) ~(new_name : string) ~(broken : string -> bool) =
+  with_document index @@ fun () ->
   if not (valid_name new_name) then Error (invalid_reason new_name)
   else
     match plan ~index ~resolve ~files ~byte ~broken with

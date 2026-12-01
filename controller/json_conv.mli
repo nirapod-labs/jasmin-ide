@@ -26,10 +26,18 @@ val diagnostic_json :
   Jide_lang.Line_index.t ->
   Jide_lang.Diagnostic.t ->
   Yojson.Safe.t
-(** [diagnostic_json ~uri lines diagnostic] is one diagnostic object:
-    [range], [severity], [source], [message], and [code] when the compiler
-    gave one. A related span becomes an entry of [relatedInformation] under
-    [uri], because every span of a diagnostic is in the file it belongs to. *)
+(** [diagnostic_json ~uri lines diagnostic] is one diagnostic object, with the
+    fields in the order the protocol lists them: [range], [severity], then
+    [code] and [codeDescription] when the diagnostic has a code, then
+    [source] and [message], then [tags] and [relatedInformation] when there
+    are any.
+
+    [codeDescription] holds the link to the explanation of the code
+    ({!Jide_lang.Code.href}). A tag is the protocol's number for it: 1 for
+    unnecessary code and 2 for a deprecated feature. A related place in the
+    diagnostic's own file is a range of [lines] under [uri]; a place in
+    another file is written under that file's uri with the positions it was
+    given, since [lines] says nothing about another file's text. *)
 
 val publish_params :
   uri:string ->

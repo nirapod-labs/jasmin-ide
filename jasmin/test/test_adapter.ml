@@ -199,7 +199,7 @@ let test_syntax_error () =
   match result.diagnostics with
   | diagnostic :: rest ->
       check "syntax error: code"
-        (diagnostic.Jide_lang.Diagnostic.code = Some "parse");
+        (Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Parse);
       check "syntax error: non-empty message"
         (String.length diagnostic.message > 0);
       check "syntax error: span inside the text"
@@ -219,7 +219,7 @@ let test_type_error () =
   match result.diagnostics with
   | diagnostic :: _ ->
       check "type error: code"
-        (diagnostic.Jide_lang.Diagnostic.code = Some "typing");
+        (Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Typing);
       check "type error: points at the assignment"
         (diagnostic.span.Jide_lang.Span.start_byte > 0)
   | [] -> check "type error: shape" false
@@ -240,7 +240,7 @@ let test_continue_after_failed_item () =
   (match result.diagnostics with
   | [ diagnostic ] ->
       check "continue: the diagnostic is a type error"
-        (diagnostic.Jide_lang.Diagnostic.code = Some "typing")
+        (Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Typing)
   | _ -> ());
   match environment with
   | Some environment ->
@@ -406,7 +406,7 @@ let test_required_file_after_a_syntax_error () =
   check "syntax first: the syntax error is reported"
     (List.exists
        (fun (diagnostic : Jide_lang.Diagnostic.t) ->
-         diagnostic.code = Some "parse")
+         Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Parse)
        broken.Jide_jasmin.Adapter.diagnostics);
   check "syntax first: the file the compiler never reads has no errors"
     (broken.required = []);
@@ -554,7 +554,7 @@ let test_required_file_syntax_error () =
   check "required syntax error: the error itself is real"
     (List.exists
        (fun (diagnostic : Jide_lang.Diagnostic.t) ->
-         diagnostic.code = Some "parse")
+         Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Parse)
        direct.diagnostics)
 
 (* A required file with a typing error in one item and a parse error in
@@ -1534,7 +1534,7 @@ let test_recovery_not_yet () =
   check "fast path: only the parse error is reported"
     (List.for_all
        (fun (diagnostic : Jide_lang.Diagnostic.t) ->
-         diagnostic.code = Some "parse")
+         Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Parse)
        result.diagnostics)
 
 (* One file required twice, once bare and once with a [./], names one file. The
@@ -1574,8 +1574,121 @@ let test_a_file_required_twice_is_typed_once () =
   remove_file document;
   Unix.rmdir directory
 
+(* A message that carries a place reads in the editor: the place in the
+   document's own file is a line, and the place in a file reached through a
+   require is written from the document's directory. The compiler's own text,
+   with the whole path and the columns, is still there for the caller that
+   asks for it. *)
+let test_places_in_messages () =
+  let duplicate = "fn f(reg u32 a) -> reg u32 {\n  return a;\n}\n" in
+  let first_message (result : Jide_jasmin.Adapter.check_result) =
+    match result.diagnostics with
+    | diagnostic :: _ -> diagnostic.Jide_lang.Diagnostic.message
+    | [] -> ""
+  in
+  let own = duplicate ^ "\n" ^ duplicate in
+  let in_document =
+    Jide_jasmin.Adapter.check x86_64 linux ~file:"/proj/src/own.jazz" ~text:own
+      ~idirs:[]
+  in
+  check "places: a duplicate in the same file names only the line"
+    (first_message in_document = "The function f is already declared at line 1");
+  let raw =
+    Jide_jasmin.Adapter.check ~raw_locations:true x86_64 linux
+      ~file:"/proj/src/own.jazz" ~text:own ~idirs:[]
+  in
+  check "places: the compiler's own text keeps the path and the columns"
+    (contains (first_message raw) "\"/proj/src/own.jazz\", line 1 (");
+  let resolve path =
+    if String.equal path "/proj/lib/word.jinc" then Some duplicate else None
+  in
+  let across =
+    Jide_jasmin.Adapter.check ~resolve x86_64 linux ~file:"/proj/src/entry.jazz"
+      ~text:("require \"../lib/word.jinc\"\n\n" ^ duplicate)
+      ~idirs:[]
+  in
+  check "places: a duplicate in another file names it from the document"
+    (first_message across
+   = "The function f is already declared at ../lib/word.jinc, line 1");
+  let from_required =
+    Jide_jasmin.Adapter.check ~resolve x86_64 linux ~file:"/proj/src/entry.jazz"
+      ~text:("require \"../lib/word.jinc\"\n\n" ^ duplicate)
+      ~idirs:[] ~raw_locations:true
+  in
+  check "places: the raw text names the whole path"
+    (contains (first_message from_required) "/proj/lib/word.jinc\", line 1 (");
+  (* A warning and an error in a required file read from the file they are
+     shown under. *)
+  let diagnostic message =
+    Jide_lang.Diagnostic.make ~code:Jide_lang.Code.type_error
+      ~severity:Jide_lang.Diagnostic.Error
+      (Jide_lang.Span.make ~start_byte:0 ~end_byte:0)
+      message
+  in
+  let message =
+    "the variable x is already declared at \"/proj/src/a.jinc\", line 3 (1-2)"
+  in
+  let fabricated =
+    Jide_jasmin.Check.plain_locations ~file:"/proj/src/a.jinc"
+      {
+        Jide_jasmin.Check.empty with
+        warnings =
+          [
+            {
+              Jide_jasmin.Warnings.file = "/proj/src/a.jinc";
+              line = 5;
+              start_column = 1;
+              end_column = 2;
+              message;
+              code = Jide_lang.Code.compiler_warning;
+              related = [];
+              source = Jide_lang.Code.Compiler;
+            };
+            {
+              Jide_jasmin.Warnings.file = "";
+              line = 0;
+              start_column = 0;
+              end_column = 0;
+              message;
+              code = Jide_lang.Code.compiler_warning;
+              related = [];
+              source = Jide_lang.Code.Compiler;
+            };
+          ];
+        required =
+          [
+            {
+              Jide_jasmin.Check.file = "/proj/lib/b.jinc";
+              text = "";
+              diagnostics =
+                [
+                  diagnostic
+                    "at \"/proj/lib/b.jinc\", line 2 (1) and \
+                     \"/proj/src/a.jinc\", line 3 (1)";
+                ];
+              site = None;
+            };
+          ];
+      }
+  in
+  check "places: a warning of the document reads from the document"
+    (List.for_all
+       (fun (warning : Jide_jasmin.Warnings.t) ->
+         String.equal warning.message
+           "the variable x is already declared at line 3")
+       fabricated.warnings);
+  check "places: a required file's message reads from that file"
+    (List.for_all
+       (fun (required : Jide_jasmin.Check.required) ->
+         List.for_all
+           (fun (d : Jide_lang.Diagnostic.t) ->
+             String.equal d.message "at line 2 and ../src/a.jinc, line 3")
+           required.diagnostics)
+       fabricated.required)
+
 let () =
   test_valid ();
+  test_places_in_messages ();
   test_syntax_error ();
   test_type_error ();
   test_continue_after_failed_item ();

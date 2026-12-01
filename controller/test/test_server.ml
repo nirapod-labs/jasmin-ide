@@ -363,6 +363,41 @@ let test_malformed_params () =
   check_single_error "malformed params"
     Jsonrpc.Response.Error.Code.InvalidParams replies
 
+(* The parameters of an editing request that do not parse are refused with
+   the name of the request, and the protocol package's own text, which names
+   its source files, never reaches the client. *)
+let test_malformed_editing_params () =
+  let server = create () in
+  initialize server;
+  List.iter
+    (fun method_ ->
+      let bad =
+        Jsonrpc.Packet.Request
+          (Jsonrpc.Request.create ~id:(`Int 2) ~method_
+             ~params:(`Assoc [ ("not", `String "the right shape") ])
+             ())
+      in
+      match send server bad with
+      | [ Jsonrpc.Packet.Response { result = Error error; _ } ] ->
+          check
+            (method_ ^ ": InvalidParams")
+            (error.Jsonrpc.Response.Error.code
+           = Jsonrpc.Response.Error.Code.InvalidParams);
+          check
+            (method_ ^ ": the message names the request and nothing else")
+            (String.equal error.Jsonrpc.Response.Error.message
+               ("invalid parameters for " ^ method_))
+      | _ -> check (method_ ^ ": one error reply") false)
+    [
+      "textDocument/completion";
+      "textDocument/signatureHelp";
+      "textDocument/prepareRename";
+      "textDocument/rename";
+      "workspace/symbol";
+      "textDocument/documentHighlight";
+      "textDocument/semanticTokens/full";
+    ]
+
 let test_empty_change_keeps_document () =
   let server = create () in
   initialize server;
@@ -686,7 +721,7 @@ let test_a_required_file_is_published_against_its_own_uri () =
         text = included_text;
         diagnostics =
           [
-            Jide_lang.Diagnostic.make ~code:"typing"
+            Jide_lang.Diagnostic.make ~code:Jide_lang.Code.type_error
               ~severity:Jide_lang.Diagnostic.Error
               (Jide_lang.Span.make ~start_byte:8 ~end_byte:18)
               "unknown variable: `MLKEM_NOPE'";
@@ -1657,6 +1692,7 @@ let () =
   test_document_sync ();
   test_multiple_changes_use_the_last ();
   test_malformed_params ();
+  test_malformed_editing_params ();
   test_empty_change_keeps_document ();
   test_ranged_change_ignored ();
   test_change_for_unopened_document_is_dropped ();

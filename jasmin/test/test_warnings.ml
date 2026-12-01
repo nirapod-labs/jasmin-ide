@@ -65,7 +65,7 @@ let test_two_line_span () =
     (placed.diagnostic.Jide_lang.Diagnostic.severity
    = Jide_lang.Diagnostic.Warning);
   check "two line: code"
-    (placed.diagnostic.Jide_lang.Diagnostic.code = Some "warning");
+    (Jide_lang.Diagnostic.stage placed.diagnostic = Some Jide_lang.Code.Warning);
   check "two line: source"
     (placed.diagnostic.Jide_lang.Diagnostic.source = "jasmin");
   check "two line: the span is the line's first byte plus the columns"
@@ -89,6 +89,9 @@ let test_dummy_location () =
       start_column = 2;
       end_column = 5;
       message = "handmade";
+      code = Jide_lang.Code.compiler_warning;
+      related = [];
+      source = Jide_lang.Code.Compiler;
     }
   in
   let converted =

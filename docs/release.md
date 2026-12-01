@@ -4,7 +4,7 @@ A release is one version of the server and both editor extensions. CI builds
 it from one tag and publishes every file with its SHA-256 and a build
 attestation.
 
-Nothing has been released yet. The build workflow runs on every push. The
+Nothing has been released yet. The build workflow runs on every push to `main` and on every pull request. The
 release workflow runs on a `v*` tag and has never run. The nightly workflow
 runs the same build, `dist.yml`, every day for the version `0.0.0-nightly`,
 so a broken release build shows up long before anyone tags. Publishing to the

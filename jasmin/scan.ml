@@ -346,7 +346,7 @@ let too_large (refusal : refusal) =
     | Too_many_tokens ->
         Printf.sprintf "the file holds more than %d tokens" max_tokens
   in
-  Jide_lang.Diagnostic.make ~code:"size" ~source:"jasmin"
+  Jide_lang.Diagnostic.make ~code:Jide_lang.Code.file_too_large
     ~severity:Jide_lang.Diagnostic.Error
     (Jide_lang.Span.make ~start_byte:0 ~end_byte:0)
     (reason ^ ", which is too large to analyse")

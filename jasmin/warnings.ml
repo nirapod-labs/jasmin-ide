@@ -29,6 +29,9 @@ type t = {
   start_column : int;  (** Bytes from the start of the line, as printed. *)
   end_column : int;
   message : string;
+  code : Jide_lang.Code.t;
+  related : Jide_lang.Diagnostic.related list;
+  source : Jide_lang.Code.source;
 }
 
 let with_capture (f : unit -> 'a) : 'a * string =
@@ -163,12 +166,16 @@ let parse ?(file = "") (text : string) : t list =
     else line
   in
   let make (location_file, line, start_column, end_column) message =
+    let message = strip_uid_suffix message in
     {
       file = location_file;
       line;
       start_column;
       end_column;
-      message = strip_uid_suffix message;
+      message;
+      code = Classify.of_warning message;
+      related = [];
+      source = Jide_lang.Code.Compiler;
     }
   in
   let rec loop acc pending remaining =
@@ -243,14 +250,14 @@ let span ~(file : string) ~(text : string) (warning : t) : Jide_lang.Span.t =
       ~start_byte:(clamp warning.start_column)
       ~end_byte:(clamp warning.end_column)
 
-(** A warning as a diagnostic: severity [Warning], code ["warning"], source
-    ["jasmin"], the span from {!span} and the message as parsed, whose
-    [.<uid>] suffix is already gone. *)
+(** A warning as a diagnostic: severity [Warning], the warning's code, the span
+    from {!span} and the message as parsed, whose [.<uid>] suffix is already
+    gone. *)
 let to_diagnostic ~(file : string) ~(text : string) (warning : t) :
     Jide_lang.Diagnostic.t =
-  Jide_lang.Diagnostic.make ~code:"warning" ~source:"jasmin"
-    ~severity:Jide_lang.Diagnostic.Warning (span ~file ~text warning)
-    warning.message
+  Jide_lang.Diagnostic.make ~code:warning.code ~source:warning.source
+    ~related:warning.related ~severity:Jide_lang.Diagnostic.Warning
+    (span ~file ~text warning) warning.message
 
 (** [to_diagnostics ~file ~text warnings] converts every warning, in the
     order the compiler printed them.

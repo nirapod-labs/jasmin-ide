@@ -67,9 +67,7 @@ let test_a_generated_program_parses () =
       let parse_errors =
         List.filter
           (fun (diagnostic : Jide_lang.Diagnostic.t) ->
-            match diagnostic.Jide_lang.Diagnostic.code with
-            | Some "parse" -> true
-            | _ -> false)
+            Jide_lang.Diagnostic.is_parse_failure diagnostic)
           analysis.Jide_engine.Engine.diagnostics
       in
       check "a generated program is not a parse error" (parse_errors = [])

@@ -815,8 +815,17 @@ let handle_initialized_request t request =
       | Error message when editing_method request.method_ ->
           (* An editing request that this server serves, with parameters the
              protocol package would not read: the method exists, so the
-             request is right and its parameters are not. *)
-          [ reply_error request.id (error_code `InvalidParams) message ]
+             request is right and its parameters are not. The protocol
+             package's own text names its source files and its generated
+             readers, which tells the client nothing it can act on, so the
+             client is told which request was refused and the package's text
+             goes to the log. *)
+          t.log ("invalid parameters for " ^ request.method_ ^ ": " ^ message);
+          [
+            reply_error request.id
+              (error_code `InvalidParams)
+              ("invalid parameters for " ^ request.method_);
+          ]
       | Error message ->
           [ reply_error request.id (error_code `InvalidRequest) message ]
       | Ok (E (Lsp.Client_request.Initialize _)) ->

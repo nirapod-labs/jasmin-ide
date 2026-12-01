@@ -35,7 +35,8 @@ module Loop = Jide_jasmin.Check.Make (X86)
 
 let codes (result : Jide_jasmin.Adapter.check_result) =
   List.map
-    (fun (diagnostic : Jide_lang.Diagnostic.t) -> diagnostic.code)
+    (fun (diagnostic : Jide_lang.Diagnostic.t) ->
+      Jide_lang.Diagnostic.stage diagnostic)
     result.diagnostics
 
 let mentions (result : Jide_jasmin.Adapter.check_result) needle =
@@ -114,7 +115,7 @@ let with_type_error =
 let test_typing_over_recovered () =
   let result = check_text broken_first_typed_second in
   check "recovered: the parse error is kept"
-    (List.mem (Some "parse") (codes result));
+    (List.mem (Some Jide_lang.Code.Parse) (codes result));
   (* The compiler's error, the stub of the item it could not keep, and the
      type error of the item that survived. *)
   check "recovered: the compiler's error, the stub, and the typing error"
@@ -122,13 +123,13 @@ let test_typing_over_recovered () =
   check "recovered: the second one is a typing diagnostic"
     (List.exists
        (fun (diagnostic : Jide_lang.Diagnostic.t) ->
-         diagnostic.code = Some "typing")
+         Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Typing)
        result.diagnostics);
   check "recovered: the valid second item still types"
     (let valid = check_text broken_first_valid_second in
      List.for_all
        (fun (diagnostic : Jide_lang.Diagnostic.t) ->
-         diagnostic.code = Some "parse")
+         Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Parse)
        valid.diagnostics)
 
 (* A failed item leaves the environment unchanged, so the items after it type;
@@ -154,7 +155,7 @@ let test_dropped_item_does_not_cascade () =
   check "dropped: the diagnostic is the parse one"
     (List.for_all
        (fun (diagnostic : Jide_lang.Diagnostic.t) ->
-         diagnostic.code = Some "parse")
+         Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Parse)
        result.diagnostics)
 
 (* A statement the parser choked on was blanked by recovery, and the
@@ -248,13 +249,15 @@ let test_namespace_does_not_cascade () =
   let result = check_text namespace_with_a_bad_item in
   check "namespace: the bad item's own error is the only one"
     (List.length result.diagnostics = 1
-    && List.mem (Some "typing") (codes result));
+    && List.mem (Some Jide_lang.Code.Typing) (codes result));
   check "namespace: the healthy item is not reported as unknown"
     (not (mentions result "unknown function"));
   let dropped = check_text namespace_dropped_by_recovery in
   check "namespace dropped: the compiler's error and the stub, and nothing else"
     (List.length dropped.diagnostics = 2
-    && List.for_all (fun code -> code = Some "parse") (codes dropped));
+    && List.for_all
+         (fun code -> code = Some Jide_lang.Code.Parse)
+         (codes dropped));
   check "namespace dropped: no unknown function for a name inside it"
     (not (mentions dropped "unknown function"))
 
@@ -303,7 +306,7 @@ let test_recovered_item_is_quiet () =
   let result = check_text recovered_statement_boundary in
   check "recovered item: the parse error is the only diagnostic"
     (List.length result.diagnostics = 1
-    && List.mem (Some "parse") (codes result));
+    && List.mem (Some Jide_lang.Code.Parse) (codes result));
   check "recovered item: no typing diagnostic from the rewritten item"
     (not (mentions result "unknown variable"));
   let control = check_text genuine_after_a_recovered_item in
@@ -311,7 +314,7 @@ let test_recovered_item_is_quiet () =
     (List.length control.diagnostics = 2
     && List.exists
          (fun (diagnostic : Jide_lang.Diagnostic.t) ->
-           diagnostic.code = Some "typing")
+           Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Typing)
          control.diagnostics)
 
 (* At most 200 diagnostics, however many items fail. *)
@@ -333,7 +336,7 @@ let test_diagnostic_bound () =
   check "bound: every one is a typing diagnostic"
     (List.for_all
        (fun (diagnostic : Jide_lang.Diagnostic.t) ->
-         diagnostic.code = Some "typing")
+         Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Typing)
        result.diagnostics)
 
 (* The bound is one number for the whole check. The loop's budget is what is
@@ -354,15 +357,15 @@ let test_diagnostic_bound_with_parse_errors () =
          index)
   done;
   let result = check_text (Buffer.contents buffer) in
-  let count code =
-    List.length (List.filter (fun got -> got = Some code) (codes result))
+  let count stage =
+    List.length (List.filter (fun got -> got = Some stage) (codes result))
   in
   check "bound with holes: two hundred diagnostics in all"
     (List.length result.diagnostics = 200);
   check "bound with holes: the compiler's error and the stub are kept"
-    (count "parse" = 2);
+    (count Jide_lang.Code.Parse = 2);
   check "bound with holes: the typing budget is what is left"
-    (count "typing" = 198)
+    (count Jide_lang.Code.Typing = 198)
 
 (* An exec clause is typed by the same call: a name that is not declared is a
    typing diagnostic, and one that is declared is silent. *)
@@ -405,7 +408,7 @@ let test_annotation_error_mapping () =
             (location, fun formatter -> Format.pp_print_string formatter "boom")))
   in
   check "annotation: the code is the annotation one"
-    (diagnostic.Jide_lang.Diagnostic.code = Some "annotation");
+    (Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Annotation);
   check "annotation: the message is printed" (diagnostic.message = "boom");
   check "annotation: the span is the location's"
     (diagnostic.span.Jide_lang.Span.start_byte = 0
@@ -471,7 +474,7 @@ let test_compiler_error_text () =
   match (check_text text).Jide_jasmin.Adapter.diagnostics with
   | [ diagnostic ] ->
       check "compiler error: the kind is the diagnostic's code"
-        (diagnostic.code = Some "typing");
+        (Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Typing);
       check "compiler error: the message is the compiler's own text"
         (diagnostic.message
        = "a has kind stack, only reg or reg ptr are allowed in parameter of \

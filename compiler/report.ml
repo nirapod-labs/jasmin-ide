@@ -3,7 +3,7 @@
 open Jide_lang
 
 let internal message =
-  Diagnostic.make ~code:"internal" ~severity:Diagnostic.Error
+  Diagnostic.make ~code:Code.analysis_failed ~severity:Diagnostic.Error
     (Span.make ~start_byte:0 ~end_byte:0)
     message
 
@@ -22,7 +22,7 @@ let line_column ~(text : string) (span : Span.t) =
 
 let kind (diagnostic : Diagnostic.t) =
   match diagnostic.code with
-  | Some code -> code
+  | Some code -> Code.stage_name (Code.stage code)
   | None -> (
       match diagnostic.severity with
       | Diagnostic.Warning -> "warning"

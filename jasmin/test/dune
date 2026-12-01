@@ -27,3 +27,23 @@
  (name test_intrinsics)
  (modules test_intrinsics)
  (libraries jide_jasmin jasmin.jasmin zarith))
+
+(test
+ (name test_locate)
+ (modules test_locate)
+ (libraries jide_jasmin))
+
+(test
+ (name test_classify)
+ (modules test_classify)
+ (libraries jide_jasmin jide_lang jasmin.jasmin))
+
+(test
+ (name test_related)
+ (modules test_related)
+ (libraries jide_jasmin jide_lang jasmin.jasmin unix))
+
+(test
+ (name test_source)
+ (modules test_source)
+ (libraries jide_jasmin jide_lang jasmin.jasmin unix))

@@ -266,7 +266,8 @@ publication=$(publish_body open 1)
 expect "open: the file is named" "$publication" "\"uri\":\"$broken_uri\""
 expect "open: the document's version" "$publication" '"version":1'
 expect "open: one diagnostic" "$publication" '"diagnostics":[{'
-expect "open: the compiler's code" "$publication" '"code":"parse"'
+expect "open: the compiler's code" "$publication" '"code":"syntax-error"'
+expect "open: the link to its explanation" "$publication" '"href":"https://github.com/nirapod-labs/jasmin-ide/blob/main/docs/diagnostics.md#syntax-error"'
 expect "open: an error" "$publication" '"severity":1'
 expect "open: the message" "$publication" '"message":"unexpected token"'
 if grep -q 'initialized' "$work/open.err"; then :; else

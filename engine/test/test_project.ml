@@ -435,6 +435,27 @@ let test_the_walk () =
   check "walk: none above"
     (load_above (path_of other "deep/er") = Jide_engine.Project.absent)
 
+let test_codes () =
+  let code text =
+    match (parse text).problems with
+    | [ problem ] -> Jide_lang.Code.name problem.Jide_engine.Project.code
+    | _ -> "<not one problem>"
+  in
+  check "code: not JSON" (code "{" = "malformed-project-file");
+  check "code: an unknown field"
+    (code {|{ "arch": 1 }|} = "unknown-project-field");
+  check "code: a field twice"
+    (code {|{ "entry": "a", "entry": "b" }|} = "duplicate-project-field");
+  check "code: a value of the wrong type"
+    (code {|{ "jasmin": 3 }|} = "invalid-project-value");
+  check "code: a version the server misses"
+    (code {|{ "jasmin": ">=9999" }|} = "unmet-jasmin-version");
+  check "code: a diagnostic carries the project stage"
+    (match Jide_engine.Project.diagnostics ~uri:"file:///p" (parse "{") with
+    | [ diagnostic ] ->
+        Jide_lang.Diagnostic.stage diagnostic = Some Jide_lang.Code.Project
+    | _ -> false)
+
 (* The inference rules on their own. *)
 
 let test_archs_of_path () =
@@ -693,6 +714,7 @@ let () =
   test_a_bom ();
   test_an_unreadable_file ();
   test_the_walk ();
+  test_codes ();
   test_archs_of_path ();
   test_intrinsics ();
   test_the_architecture_comes_from_the_tree ();

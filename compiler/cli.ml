@@ -69,7 +69,8 @@ let ordered ~text ~(own : string list) (diagnostics : Diagnostic.t list)
   in
   let syntax =
     List.exists
-      (fun (diagnostic : Diagnostic.t) -> diagnostic.code = Some "parse")
+      (fun (diagnostic : Diagnostic.t) ->
+        Diagnostic.is_parse_failure diagnostic)
       errors
   in
   let first =
@@ -91,7 +92,10 @@ let check_file ~out (request : Request.t) file =
     match read file with
     | text ->
         let result =
-          Jide_jasmin.Adapter.check
+          (* The compiler's own text: the parity checks compare each message
+             with the reference compiler's, and a terminal reader has the
+             full path a message names. *)
+          Jide_jasmin.Adapter.check ~raw_locations:true
             ~context:(context_of ~idirs:request.idirs file)
             request.arch request.call_conv ~file ~text ~idirs:request.idirs
         in

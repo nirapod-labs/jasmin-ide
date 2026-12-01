@@ -47,3 +47,9 @@
  (name test_locate)
  (modules test_locate)
  (libraries jide_engine jide_jasmin jide_lang))
+
+(test
+ (name test_diagnostics_docs)
+ (modules test_diagnostics_docs)
+ (libraries jide_engine jide_jasmin jide_lang)
+ (deps ../../docs/diagnostics.md))

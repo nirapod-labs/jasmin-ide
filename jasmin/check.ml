@@ -27,6 +27,193 @@ type result = {
 let empty =
   { diagnostics = []; warnings = []; facts = Facts.empty; required = [] }
 
+(** [plain_locations ~file result] is [result] with the locations inside the
+    compiler's messages made readable where each message is shown: a message
+    of [file] reads from [file], and a message of a required file reads from
+    that file, because it is printed under it. See {!Locate.plain_locations}.
+    A warning that printed no file belongs to [file]. *)
+let plain_locations ~(file : string) (result : result) : result =
+  let diagnostic ~file (diagnostic : Jide_lang.Diagnostic.t) =
+    {
+      diagnostic with
+      Jide_lang.Diagnostic.message =
+        Locate.plain_locations ~file diagnostic.message;
+    }
+  in
+  {
+    result with
+    diagnostics = List.map (diagnostic ~file) result.diagnostics;
+    warnings =
+      List.map
+        (fun (warning : Warnings.t) ->
+          let owner =
+            if String.equal warning.file "" then file else warning.file
+          in
+          {
+            warning with
+            message = Locate.plain_locations ~file:owner warning.message;
+          })
+        result.warnings;
+    required =
+      List.map
+        (fun (required : required) ->
+          {
+            required with
+            diagnostics =
+              List.map (diagnostic ~file:required.file) required.diagnostics;
+          })
+        result.required;
+  }
+
+(** What a message that names an earlier place says there, by the code of the
+    diagnostic: the compiler writes the place into the text of a duplicate
+    and of a type that is refused as an array element, and nowhere else. *)
+let earlier_place (code : Jide_lang.Code.t) =
+  if
+    code = Jide_lang.Code.duplicate_function
+    || code = Jide_lang.Code.duplicate_alias
+    || code = Jide_lang.Code.duplicate_variable
+  then Some "first declared here"
+  else if code = Jide_lang.Code.invalid_array_element then
+    Some "type declared here"
+  else None
+
+(** The bytes a compiler place covers in [text]: the first byte of its line
+    plus its column, each clamped to the line, as {!Warnings.span} reads the
+    place a warning prints.
+
+    The compiler's location of an item starts where the previous token ended,
+    so it opens with the blank lines and the comments before the item, and a
+    range that began on the line above a declaration would point at nothing.
+    The blanks and the comments at the start are skipped, so the place starts
+    on the first byte of the declaration. *)
+let bytes_of_place (text : string) (place : Locate.place) =
+  let index = Jide_lang.Line_index.create text in
+  let byte ~line ~column =
+    let line = max 0 (line - 1) in
+    let start = Jide_lang.Line_index.line_start index line in
+    let limit = Jide_lang.Line_index.line_end index line - start in
+    start + min (max column 0) limit
+  in
+  let start_byte = byte ~line:place.line ~column:place.start_column in
+  let end_byte =
+    max start_byte (byte ~line:place.last_line ~column:place.end_column)
+  in
+  let length = String.length text in
+  let rec skip at =
+    if at >= end_byte then at
+    else
+      match text.[at] with
+      | ' ' | '\t' | '\n' | '\r' -> skip (at + 1)
+      | '/' when at + 1 < length && text.[at + 1] = '/' -> (
+          match String.index_from_opt text at '\n' with
+          | Some line_end -> skip (line_end + 1)
+          | None -> length)
+      | '/' when at + 1 < length && text.[at + 1] = '*' ->
+          let rec close from =
+            if from + 1 >= length then length
+            else if text.[from] = '*' && text.[from + 1] = '/' then from + 2
+            else close (from + 1)
+          in
+          skip (close (at + 2))
+      | _ -> at
+  in
+  let skipped = skip start_byte in
+  Jide_lang.Span.make
+    ~start_byte:(if skipped < end_byte then skipped else start_byte)
+    ~end_byte
+
+(** [related_of ~resolve ~file ~text code message] is the place [message]
+    writes for [code], as a related place of a diagnostic of [file], whose
+    bytes are [text]. A place in [file] is a span of [text]. A place in
+    another file is read from that file ([resolve] gives its bytes) and
+    written in the protocol's positions, so it needs nothing from the reader
+    of the diagnostic; a file that cannot be read leaves no related place,
+    because there is nowhere to point. *)
+let related_of ~(resolve : string -> string option) ~(file : string)
+    ~(text : string) (code : Jide_lang.Code.t) (message : string) :
+    Jide_lang.Diagnostic.related list =
+  match earlier_place code with
+  | None -> []
+  | Some label -> (
+      match Locate.places message with
+      | [] -> []
+      | place :: _ -> (
+          let named = Locate.normalise_path place.Locate.file in
+          if String.equal named (Locate.normalise_path file) then
+            [
+              {
+                Jide_lang.Diagnostic.place =
+                  Jide_lang.Diagnostic.Here (bytes_of_place text place);
+                message = label;
+              };
+            ]
+          else
+            match resolve named with
+            | None -> []
+            | Some other ->
+                let index = Jide_lang.Line_index.create other in
+                let span = bytes_of_place other place in
+                [
+                  {
+                    Jide_lang.Diagnostic.place =
+                      Jide_lang.Diagnostic.Elsewhere
+                        {
+                          uri =
+                            Jide_lang.Uri.to_string
+                              (Jide_lang.Uri.of_path named);
+                          start =
+                            Jide_lang.Line_index.position_of_byte index
+                              span.Jide_lang.Span.start_byte;
+                          stop =
+                            Jide_lang.Line_index.position_of_byte index
+                              span.Jide_lang.Span.end_byte;
+                        };
+                    message = label;
+                  };
+                ]))
+
+(** [add_related ~resolve ~file ~text result] is [result] with the earlier
+    place of each duplicate declaration attached to it. It reads the places
+    out of the compiler's own text, so it has to run before
+    {!plain_locations} rewrites them; the places of a diagnostic of a
+    required file are relative to that file's own bytes. *)
+let add_related ~(resolve : string -> string option) ~(file : string)
+    ~(text : string) (result : result) : result =
+  let diagnostic ~file ~text (diagnostic : Jide_lang.Diagnostic.t) =
+    match diagnostic.code with
+    | None -> diagnostic
+    | Some code ->
+        let related = related_of ~resolve ~file ~text code diagnostic.message in
+        { diagnostic with related = diagnostic.related @ related }
+  in
+  {
+    result with
+    diagnostics = List.map (diagnostic ~file ~text) result.diagnostics;
+    warnings =
+      List.map
+        (fun (warning : Warnings.t) ->
+          if String.equal warning.file "" || String.equal warning.file file then
+            {
+              warning with
+              related =
+                related_of ~resolve ~file ~text warning.code warning.message;
+            }
+          else warning)
+        result.warnings;
+    required =
+      List.map
+        (fun (required : required) ->
+          {
+            required with
+            diagnostics =
+              List.map
+                (diagnostic ~file:required.file ~text:required.text)
+                required.diagnostics;
+          })
+        result.required;
+  }
+
 (** The most diagnostics one check returns, syntax and typing together. *)
 let max_diagnostics = 200
 
@@ -253,37 +440,11 @@ let include_path ~(base : string) ~(from : string option) (name : string) :
   let base = match from with None -> base | Some directory -> directory in
   if Filename.is_relative name then Filename.concat base name else name
 
-(** [lexical path] is one spelling for one path: no [.] and no [..] left in
-    it, absolute when [path] was and relative when it was. The fold is
-    lexical, like the engine's own resolution: nothing here asks the
-    filesystem, so a symbolic link is not resolved and two paths that name one
-    file through different links stay different. A relative path keeps the
-    [..] that climb out of its start, as the compiler's own normalisation
-    does, so [../lib/x.jinc] is printed the way the compiler prints it. *)
-let lexical (path : string) : string =
-  let absolute = String.length path > 0 && path.[0] = '/' in
-  let parts = String.split_on_char '/' path in
-  let rec fold stack = function
-    | [] -> List.rev stack
-    | ("" | ".") :: rest -> fold stack rest
-    | ".." :: rest -> (
-        match stack with
-        | [] -> fold (if absolute then [] else [ ".." ]) rest
-        | ".." :: _ -> fold (".." :: stack) rest
-        | _ :: stack -> fold stack rest)
-    | part :: rest -> fold (part :: stack) rest
-  in
-  let body = String.concat "/" (fold [] parts) in
-  if absolute then "/" ^ body else if body = "" then "." else body
+(** One spelling for one path, and for one file; see {!Locate.lexical} and
+    {!Locate.normalise_path}. *)
+let lexical = Locate.lexical
 
-(** [normalise_path path] is one spelling for one file: an absolute path with
-    no [.] and no [..] left in it, a relative [path] taken from the process's
-    directory. It is what makes a cycle compare equal to itself however the
-    require spelled the file, and what the [loaded] set is keyed by. *)
-let normalise_path (path : string) : string =
-  if Filename.is_relative path then
-    lexical (Filename.concat (Sys.getcwd ()) path)
-  else lexical path
+let normalise_path = Locate.normalise_path
 
 (** The directory a [-I NAME=PATH] binds, as the compiler prints the files
     found through it: the compiler's loader takes a relative [PATH] from the
@@ -532,7 +693,8 @@ module Make (A : Arch_full.Arch) = struct
       the compiler's own message, on the name's own bytes when the document
       wrote the [require] item and on the document's item otherwise. *)
   let unknown_name loop ~(file : string) (name : string Location.located) =
-    Error.make ~file:(Some loop.document) ~kind:Error.Typing
+    Error.make ~file:(Some loop.document)
+      ~code:Jide_lang.Code.unknown_include_name
       ~span:
         (span_of_writer loop ~file ~at:(span_of_location (Location.loc name)))
       (Printf.sprintf "unknown name %s" (Location.unloc name))
@@ -634,7 +796,8 @@ module Make (A : Arch_full.Arch) = struct
                 diagnostics =
                   [
                     Error.to_diagnostic
-                      (Error.make ~file:(Some file) ~kind:Error.Internal
+                      (Error.make ~file:(Some file)
+                         ~code:Jide_lang.Code.analysis_failed
                          ~span:(Jide_lang.Span.make ~start_byte:0 ~end_byte:0)
                          ("cannot enter " ^ file));
                   ];
@@ -988,10 +1151,10 @@ module Make (A : Arch_full.Arch) = struct
                  keep loop ~in_recovered_item error)
              else
                note loop
-                 (Error.make ~file:(Some loop.document) ~kind:Error.Internal
-                    ~span:!(loop.origin)
+                 (Error.make ~file:(Some loop.document)
+                    ~code:Jide_lang.Code.analysis_failed ~span:!(loop.origin)
                     (Printf.sprintf
-                       "the facts of the required file `%s' cannot be read"
+                       "the facts of the required file `%s` cannot be read"
                        loop.file)));
         loop.environment := next;
         None
@@ -1049,9 +1212,10 @@ module Make (A : Arch_full.Arch) = struct
   and report_spliced_chain loop (spliced : spliced list) (site : spliced) =
     if not site.reported then
       note loop
-        (Error.make ~file:(Some loop.document) ~kind:Error.Typing
+        (Error.make ~file:(Some loop.document)
+           ~code:Jide_lang.Code.required_file_has_errors
            ~span:(span_of_site loop site)
-           (Printf.sprintf "the required file `%s' has errors" site.written));
+           (Printf.sprintf "the required file `%s` has errors" site.written));
     if not (String.equal site.span_file loop.file) then
       match
         List.find_opt
@@ -1158,9 +1322,9 @@ module Make (A : Arch_full.Arch) = struct
        the document's item when the document wrote it, and otherwise an
        included file's, which does not index the document. The failure is
        placed on the document item that reached the file in that case. *)
-    let report message =
+    let report code message =
       note loop
-        (Error.make ~file:(Some loop.document) ~kind:Error.Typing
+        (Error.make ~file:(Some loop.document) ~code
            ~span:(span_of_writer loop ~file ~at)
            message)
     in
@@ -1192,9 +1356,9 @@ module Make (A : Arch_full.Arch) = struct
          so there is no verdict to agree with; the require is refused here
          instead of recursing without end. A chain of distinct files has no
          bound, as in the compiler. *)
-      report
+      report Jide_lang.Code.require_loop
         (Printf.sprintf
-           "the required file `%s' requires itself inside a namespace it \
+           "the required file `%s` requires itself inside a namespace it \
             opens, so its namespaces nest without end"
            written);
       forget_names loop prefix;
@@ -1202,7 +1366,8 @@ module Make (A : Arch_full.Arch) = struct
     else
       match loop.resolve path with
       | None ->
-          report (Printf.sprintf "cannot read the required file `%s'" written);
+          report Jide_lang.Code.required_file_unreadable
+            (Printf.sprintf "cannot read the required file `%s`" written);
           forget_names loop prefix;
           ([], [])
       | Some text ->
@@ -1234,7 +1399,8 @@ module Make (A : Arch_full.Arch) = struct
                       :: !(loop.suppressions))
                   (suppression_of_dropped dropped))
               (Parse.dropped parsed);
-            report (Printf.sprintf "the required file `%s' has errors" written));
+            report Jide_lang.Code.required_file_has_errors
+              (Printf.sprintf "the required file `%s` has errors" written));
           let items, spliced =
             expand_namespace loop ~chain:(path :: chain) ~file:path ~prefix
               (Parse.items parsed)
@@ -1303,10 +1469,10 @@ module Make (A : Arch_full.Arch) = struct
              file that cannot be read, whatever depth the failure was found
              at, so it is placed on the document's item and not counted as an
              error of an included file. *)
-          let report message =
+          let report code message =
             note loop
-              (Error.make ~file:(Some loop.document) ~kind:Error.Typing
-                 ~span:!(loop.origin) message)
+              (Error.make ~file:(Some loop.document) ~code ~span:!(loop.origin)
+                 message)
           in
           let awaited =
             match loop.awaiting with
@@ -1336,8 +1502,8 @@ module Make (A : Arch_full.Arch) = struct
               else
                 match loop.resolve path with
                 | None ->
-                    report
-                      (Printf.sprintf "cannot read the required file `%s'"
+                    report Jide_lang.Code.required_file_unreadable
+                      (Printf.sprintf "cannot read the required file `%s`"
                          written)
                 | Some text ->
                     let parsed = Parse.parse ~name:path text in
@@ -1423,8 +1589,8 @@ module Make (A : Arch_full.Arch) = struct
                       failed
                       && List.length !(loop.required_diagnostics) = recorded
                     then
-                      report
-                        (Printf.sprintf "the required file `%s' has errors"
+                      report Jide_lang.Code.required_file_has_errors
+                        (Printf.sprintf "the required file `%s` has errors"
                            written)))
       names
 
@@ -1442,8 +1608,9 @@ module Make (A : Arch_full.Arch) = struct
         with
         | Some (_, span, written) ->
             note loop
-              (Error.make ~file:(Some loop.document) ~kind:Error.Typing ~span
-                 (Printf.sprintf "the required file `%s' has errors" written))
+              (Error.make ~file:(Some loop.document)
+                 ~code:Jide_lang.Code.required_file_has_errors ~span
+                 (Printf.sprintf "the required file `%s` has errors" written))
         | None ->
             note loop
               {
@@ -1508,6 +1675,62 @@ module Make (A : Arch_full.Arch) = struct
     | None -> typed
     | Some floor -> List.filter (fun d -> start_of d > floor) typed
 
+  (** Who reports what, when the document does not parse.
+
+      [jasminc] reads the whole file before it types anything, so a file with
+      a syntax error draws exactly one report from it: the syntax error. The
+      server goes on past the error, over the items its recovery kept, and
+      reports what it finds there; none of that is something [jasminc] would
+      say for this text, so it is the server's: every diagnostic the typing
+      loop produced, in the document or in a file it requires, and every
+      warning of typing. Two kinds are the compiler's even so. A warning the
+      parser prints is printed while the compiler reads the file, so it
+      belongs to the compiler when it comes before the first syntax error, and
+      so does a warning about the environment, which is printed before the
+      file is opened. The syntax error itself is the compiler's, and the
+      markers recovery adds for the items it dropped are the server's by
+      their code ({!Jide_lang.Code.unparsed_item}), whatever the state of the
+      file.
+
+      A document that parses has no recovered tree: the typing loop is the
+      compiler's own, item by item, and what it reports is the compiler's. *)
+  let attribute ~(file : string) ~(text : string) (outcome : result) : result =
+    let failures =
+      List.filter Jide_lang.Diagnostic.is_parse_failure outcome.diagnostics
+    in
+    match first_byte failures with
+    | None -> outcome
+    | Some floor ->
+        let server = Jide_lang.Diagnostic.reported_by_server in
+        let own (diagnostic : Jide_lang.Diagnostic.t) =
+          if Jide_lang.Diagnostic.is_parse_failure diagnostic then diagnostic
+          else server diagnostic
+        in
+        let before_the_error (warning : Warnings.t) =
+          warning.code = Jide_lang.Code.ill_formed_jasminpath
+          || warning.code = Jide_lang.Code.deprecated_syntax
+             && (Warnings.span ~file ~text warning).Jide_lang.Span.start_byte
+                < floor
+        in
+        {
+          outcome with
+          diagnostics = List.map own outcome.diagnostics;
+          warnings =
+            List.map
+              (fun (warning : Warnings.t) ->
+                if before_the_error warning then warning
+                else { warning with source = Jide_lang.Code.Server })
+              outcome.warnings;
+          required =
+            List.map
+              (fun (required : required) ->
+                {
+                  required with
+                  diagnostics = List.map server required.diagnostics;
+                })
+              outcome.required;
+        }
+
   (** [check ~resolve ~file ~text ~idirs ~context] parses and types one
       document. [context] is the chain of files the compiler enters before it
       when the file is not an entry, outermost first, and the empty list is a
@@ -1550,7 +1773,7 @@ module Make (A : Arch_full.Arch) = struct
     with
     | outcome, printed -> (
         match Warnings.parse ~file printed with
-        | warnings -> { outcome with warnings }
+        | warnings -> attribute ~file ~text { outcome with warnings }
         | exception exn ->
             {
               empty with
