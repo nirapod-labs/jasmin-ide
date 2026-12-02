@@ -364,13 +364,24 @@ let bind ~root ~folders ~read ~fixed ~arch ~named entry =
         (fun name paths acc ->
           if List.mem_assoc name idirs then acc
           else
+            (* The folders holding the most of the paths, so one path that
+               is misspelt or still being typed leaves the others bound. *)
+            let held folder =
+              List.length
+                (List.filter
+                   (fun path -> Sys.file_exists (Filename.concat folder path))
+                   paths)
+            in
+            let counted =
+              List.map (fun folder -> (held folder, folder)) folders
+            in
+            let most = List.fold_left (fun acc (n, _) -> max acc n) 0 counted in
             let candidates =
-              List.filter
-                (fun folder ->
-                  List.for_all
-                    (fun path -> Sys.file_exists (Filename.concat folder path))
-                    paths)
-                folders
+              if most = 0 then []
+              else
+                List.filter_map
+                  (fun (n, folder) -> if n = most then Some folder else None)
+                  counted
             in
             match pick ~root ~entry ~arch ~named candidates with
             | Some (folder, reason, others) ->
