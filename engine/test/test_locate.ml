@@ -371,6 +371,16 @@ let test_the_outline_nests_namespaces () =
   check "outline: a file the resolution never reached has none"
     (Jide_engine.Locate.outline locate ~file:"/work/other.jazz" = [])
 
+let test_an_empty_require_has_a_name () =
+  let file = "/work/empty.jazz" in
+  let locate = single file "require \"\"\nfn f() {}\n" in
+  let symbols = Jide_engine.Locate.outline locate ~file in
+  let rec named (s : Types.symbol) =
+    s.name <> "" && List.for_all named s.children
+  in
+  check "outline: an empty require path still has a name"
+    (symbols <> [] && List.for_all named symbols)
+
 let test_hover_from_the_index () =
   let locate = single names_file names in
   let at_call =
@@ -1369,6 +1379,7 @@ let tests =
     ("the references of a local", test_references_of_a_local);
     ("two declarations of one name", test_two_declarations_of_one_name);
     ("the outline nests namespaces", test_the_outline_nests_namespaces);
+    ("an empty require has a name", test_an_empty_require_has_a_name);
     ("hover from the index", test_hover_from_the_index);
     ( "hover on a primitive and an annotation",
       test_hover_on_a_primitive_and_an_annotation );
