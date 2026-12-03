@@ -112,7 +112,8 @@ field is optional.
     "Keccak": "../libjade/src/fips202",
     // One folder per architecture.
     "Word": { "x86-64": "../word-intel", "armv8a": "../word-arm" }
-  }
+  },
+  "doit": true
 }
 ```
 
@@ -121,6 +122,7 @@ field is optional.
 | `jasmin` | any version | Compiler versions the code needs. A bare version is a minimum, and `>=2026.03 <2026.10` is a range. |
 | `entry` | every `.jazz` file | Files to compile, as paths or globs with `*`, `?` and `**`. Use it to leave out tests that must fail. |
 | `dependencies` | inferred | Folder for each `from NAME`, for libraries outside the project. A name can take one folder per architecture. |
+| `doit` | `false` | Run the constant-time checks as `jasmin-ct --doit`: only DOIT instructions may take secrets, and the program is checked after instruction lowering. |
 
 Paths are relative to `jasmin.json`, and `//` and `/* */` comments are fine.
 Each source file uses the nearest `jasmin.json` above it, so a folder with its
@@ -149,6 +151,16 @@ infers a folder only for a name neither of them binds.
 - **Signature help.** Function and intrinsic calls.
 - **Rename.** Across every file of the project. A rename that would clash with
   another declaration is refused, and the message names it.
+- **Constant-time checks.** When an export function carries
+  `#[ct = "..."]`, the server runs `jasmin-ct` on the program. When one
+  carries `#[sct = "..."]`, it runs both `jasmin-ct` (which reads the SCT
+  signature) and `jasmin-ct --sct`, as libjade does. In a program that
+  exports nothing, any function's annotation counts. The program is the entry a
+  `.jinc` is checked in, with the unsaved text of open files, and it is
+  checked once it types, in a separate process, two programs at a time. A
+  finding shows in the file it lies in, open or not, and moves with your edits
+  until the next result. Editing the code it points at removes it. A program
+  none of whose files holds `ct =` or `sct =` is never checked.
 
 ## Editor settings
 
@@ -160,13 +172,16 @@ infers a folder only for a name neither of them binds.
 | `jasminIde.server.path` | `""` | Server to run. Empty means the bundled one, then `jasmin-lsp` on `PATH`. |
 | `jasminIde.server.args` | `[]` | Extra arguments for the server. |
 | `jasminIde.diagnostics.delay` | `250` | Milliseconds to wait after a change before checking again, 50 to 1000. Applies after a restart. |
+| `jasminIde.constantTime.check` | `"auto"` | `auto` runs the constant-time checks a program's annotations ask for, `off` runs none. Applies at once. |
 | `jasminIde.trace.server` | `"off"` | Protocol trace in the output channel: `off`, `messages` or `verbose`. |
 
 If another extension claims `.jazz` files, add
 `"files.associations": { "*.jazz": "jasmin-crypto" }` to your settings.
 
-**Zed.** Next to `binary`, `initialization_options` takes the same delay as
-`{ "diagnostics": { "delay": 250 } }`. The server starts with your shell's
+**Zed.** Next to `binary`, `initialization_options` takes the same two
+settings, as
+`{ "diagnostics": { "delay": 250 }, "constantTime": { "check": "auto" } }`.
+They apply when the server starts. The server starts with your shell's
 environment, so it sees an opam switch or `JASMINPATH` set there.
 
 ## Command line
@@ -179,13 +194,19 @@ jasmin-lsp check --arch armv8a -I Word=src/aarch64 units/aarch64.jazz
 
 It infers nothing. It takes `--arch`, `--call-conv` and `-I NAME=PATH` as
 `jasminc` does, prints one line per diagnostic, and exits with 0 when no file
-has an error, 1 when one does and 2 for a bad command line.
+has an error, 1 when one does and 2 for a bad command line. It runs no
+constant-time check; `jasmin-ct` does that.
 
 ## Known limits
 
-- No safety, constant-time or speculative constant-time checks.
-- Checks stop at the end of the compiler's preprocessing. No assembly, no
-  later pass.
+- No safety checker, and `requires` contracts are not checked.
+- The constant-time checks run without `--infer` or `--slice`. Each checker
+  stops at its first error, as `jasmin-ct` does, so the next one shows once
+  that one is fixed. A check that runs past 60 seconds is stopped, and the
+  file says so. A server built for Windows runs no constant-time check.
+- Checks stop at the end of the compiler's preprocessing, except the
+  constant-time checks with `doit`, which go on to instruction lowering. No
+  assembly, no later pass.
 - A syntax error hides type errors inside the item it broke. Items the parser
   kept are still typed.
 - The server speaks the Jasmin version it was built with.
