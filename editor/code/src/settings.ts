@@ -21,21 +21,34 @@ export const minimumDiagnosticsDelay = 50;
 /** The longest diagnostics delay the server accepts. */
 export const maximumDiagnosticsDelay = 1000;
 
+/** Whether the server runs the constant-time checks: `auto` or `off`. */
+export type ConstantTimeCheck = "auto" | "off";
+
+/** The constant-time setting the server starts with. */
+export const defaultConstantTimeCheck: ConstantTimeCheck = "auto";
+
 /** The settings the extension reads at start-up. */
 export interface JasminSettings {
   readonly serverPath: string;
   readonly serverArgs: readonly string[];
   readonly diagnosticsDelay: number;
+  readonly constantTimeCheck: ConstantTimeCheck;
 }
 
 /** What the server receives in the `initialize` request's initializationOptions. */
 export interface InitializationOptions {
   readonly diagnostics: DiagnosticsOptions;
+  readonly constantTime: ConstantTimeOptions;
 }
 
 /** The diagnostics section of those options: the one setting it carries. */
 export interface DiagnosticsOptions {
   readonly delay: number;
+}
+
+/** The constant-time section of those options: the one setting it carries. */
+export interface ConstantTimeOptions {
+  readonly check: ConstantTimeCheck;
 }
 
 /**
@@ -47,18 +60,20 @@ export function readSettings(configuration: ConfigurationReader): JasminSettings
   return {
     serverPath: readString(configuration, "server.path", "").trim(),
     serverArgs: readStringArray(configuration, "server.args"),
-    diagnosticsDelay: readDiagnosticsDelay(configuration)
+    diagnosticsDelay: readDiagnosticsDelay(configuration),
+    constantTimeCheck: readConstantTimeCheck(configuration)
   };
 }
 
 /**
- * Maps the settings onto the options of the `initialize` request. The delay
- * is nested as `diagnostics.delay`, the name the server reads and the shape
- * the Zed extension sends.
+ * Maps the settings onto the options of the `initialize` request. Each is
+ * nested as the server reads it, `diagnostics.delay` and
+ * `constantTime.check`, the shape the Zed extension sends.
  */
 export function toInitializationOptions(settings: JasminSettings): InitializationOptions {
   return {
-    diagnostics: {delay: settings.diagnosticsDelay}
+    diagnostics: {delay: settings.diagnosticsDelay},
+    constantTime: {check: settings.constantTimeCheck}
   };
 }
 
@@ -88,4 +103,9 @@ function readDiagnosticsDelay(configuration: ConfigurationReader): number {
     return defaultDiagnosticsDelay;
   }
   return Math.min(maximumDiagnosticsDelay, Math.max(minimumDiagnosticsDelay, Math.round(value)));
+}
+
+function readConstantTimeCheck(configuration: ConfigurationReader): ConstantTimeCheck {
+  const value = configuration.get("constantTime.check");
+  return value === "auto" || value === "off" ? value : defaultConstantTimeCheck;
 }

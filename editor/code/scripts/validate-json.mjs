@@ -33,7 +33,7 @@ assert.equal(extension.contributes.grammars[0].path, "./syntaxes/jasmin.tmLangua
 
 const schema = JSON.parse(schemaText);
 assert.equal(schema.allowComments, true);
-assert.deepEqual(Object.keys(schema.properties).sort(), ["$schema", "dependencies", "entry", "jasmin"]);
+assert.deepEqual(Object.keys(schema.properties).sort(), ["$schema", "dependencies", "doit", "entry", "jasmin"]);
 assert.deepEqual(extension.contributes.jsonValidation, [
   {fileMatch: "jasmin.json", url: "./schemas/jasmin.schema.json"}
 ]);

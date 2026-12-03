@@ -3,6 +3,7 @@ import {readFile} from "node:fs/promises";
 import test from "node:test";
 import {restartCommand, showLogCommand} from "../src/commands.ts";
 import {
+  defaultConstantTimeCheck,
   defaultDiagnosticsDelay,
   maximumDiagnosticsDelay,
   minimumDiagnosticsDelay
@@ -14,8 +15,9 @@ const manifest = JSON.parse(
 const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
 const settings = manifest.contributes.configuration.properties;
 
-test("the manifest contributes the four settings with their defaults", () => {
+test("the manifest contributes the five settings with their defaults", () => {
   assert.deepEqual(Object.keys(settings).sort(), [
+    "jasminIde.constantTime.check",
     "jasminIde.diagnostics.delay",
     "jasminIde.server.args",
     "jasminIde.server.path",
@@ -28,6 +30,9 @@ test("the manifest contributes the four settings with their defaults", () => {
   assert.equal(settings["jasminIde.diagnostics.delay"].default, defaultDiagnosticsDelay);
   assert.equal(settings["jasminIde.diagnostics.delay"].minimum, minimumDiagnosticsDelay);
   assert.equal(settings["jasminIde.diagnostics.delay"].maximum, maximumDiagnosticsDelay);
+  assert.equal(settings["jasminIde.constantTime.check"].default, defaultConstantTimeCheck);
+  assert.deepEqual(settings["jasminIde.constantTime.check"].enum, ["auto", "off"]);
+  assert.equal(settings["jasminIde.constantTime.check"].enumDescriptions.length, 2);
 });
 
 test("each setting carries a description for the settings editor", () => {

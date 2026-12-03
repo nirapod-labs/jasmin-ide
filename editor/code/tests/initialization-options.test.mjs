@@ -12,7 +12,8 @@
  * name that changes on one side and not the other fails a test instead of a
  * user's session.
  *
- * The delay is nested: `diagnostics.delay`. The flat `diagnosticsDelay` the
+ * Both settings are nested: `diagnostics.delay` and `constantTime.check`.
+ * The flat `diagnosticsDelay` the
  * extension used to send is not a name the server reads, and neither is the
  * delay under the configuration section's own name (`jasminIde`), which is
  * the name a `workspace/didChangeConfiguration` notification carries. The
@@ -43,6 +44,8 @@ function settingsFromFixture() {
       switch (section) {
         case "diagnostics.delay":
           return fixture.diagnostics.delay;
+        case "constantTime.check":
+          return fixture.constantTime.check;
         default:
           return undefined;
       }
@@ -60,12 +63,18 @@ test("the launch plan sends the fixture's options unchanged", () => {
   assert.deepEqual(launch.initializationOptions, fixture);
 });
 
-test("the fixture's options are one key, with the delay nested", () => {
+test("the fixture's options are two keys, each setting nested", () => {
   const options = toInitializationOptions(settingsFromFixture());
 
-  assert.deepEqual(Object.keys(options), ["diagnostics"]);
+  assert.deepEqual(Object.keys(options).sort(), ["constantTime", "diagnostics"]);
   assert.deepEqual(Object.keys(options.diagnostics), ["delay"]);
+  assert.deepEqual(Object.keys(options.constantTime), ["check"]);
   assert.equal(JSON.stringify(options).includes("diagnosticsDelay"), false);
+  assert.equal(JSON.stringify(options).includes("constantTimeCheck"), false);
+});
+
+test("the fixture sets the constant-time checks to a value other than the default", () => {
+  assert.equal(fixture.constantTime.check, "off");
 });
 
 test("the options never wrap the delay in the configuration section's name", () => {
@@ -73,4 +82,5 @@ test("the options never wrap the delay in the configuration section's name", () 
 
   assert.equal(Object.hasOwn(options, configurationSection), false);
   assert.deepEqual(Object.keys(options.diagnostics), ["delay"]);
+  assert.deepEqual(Object.keys(options.constantTime), ["check"]);
 });
