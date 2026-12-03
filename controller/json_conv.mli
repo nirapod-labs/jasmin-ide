@@ -120,3 +120,13 @@ val delay_of_initialize : Yojson.Safe.t -> int option
     flat name for the same setting, or the configuration section's name
     around the nested one, would be a second wire shape, and this reader does
     not take one. *)
+
+val constant_time_of_settings : Yojson.Safe.t -> bool option
+(** [constant_time_of_settings settings] reads [constantTime.check] the way
+    {!delay_of_settings} reads the delay: [Some true] for ["auto"],
+    [Some false] for ["off"], and [None] when the object carries neither. *)
+
+val constant_time_of_initialize : Yojson.Safe.t -> bool option
+(** [constant_time_of_initialize params] reads [constantTime.check] from an
+    initialize request: [initializationOptions] holds [constantTime] holds
+    [check]. *)

@@ -257,12 +257,12 @@ let read channels =
 (* A poisoned stream is ready: the read that follows answers end of input
    from the poison alone, so a caller that waits before every read must not
    be parked on a descriptor that can never produce another byte. *)
-let wait channels ~timeout =
+let wait ?(also = []) channels ~timeout =
   if channels.poisoned then true
   else if buffered channels > 0 then true
   else
-    match Unix.select [ channels.input ] [] [] timeout with
-    | ready, _, _ -> ready <> []
+    match Unix.select (channels.input :: also) [] [] timeout with
+    | ready, _, _ -> List.mem channels.input ready
     | exception Unix.Unix_error (Unix.EINTR, _, _) -> false
 
 let write channels packet =

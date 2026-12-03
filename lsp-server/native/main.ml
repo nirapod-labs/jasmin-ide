@@ -5,9 +5,12 @@ let write channels packets = List.iter (Jide_lsp.Framing.write channels) packets
    longer than the time left on the earliest deadline: the end of that wait is
    what analyses a document whose last change was followed by no packet at
    all. A negative timeout waits indefinitely, which is what the server asks
-   for when no document is waiting. *)
+   for when no document is waiting. The pipes of the constant-time checks are
+   waited on too, so a check's result is published when it arrives, and the
+   checks are killed however the loop ends. *)
 let run channels server =
   let publish_due () =
+    write channels (Jide_controller.Server.poll_background server);
     write channels (Jide_controller.Server.analyse_due server)
   in
   let rec loop () =
@@ -16,7 +19,8 @@ let run channels server =
       | Some seconds -> seconds
       | None -> -1.
     in
-    if not (Jide_lsp.Framing.wait channels ~timeout) then (
+    let also = Jide_controller.Server.background_fds server in
+    if not (Jide_lsp.Framing.wait ~also channels ~timeout) then (
       publish_due ();
       loop ())
     else
@@ -38,6 +42,11 @@ let run channels server =
           if Jide_controller.Server.exited server then
             Jide_controller.Server.exit_code server
           else loop ()
+  in
+  let loop () =
+    Fun.protect
+      ~finally:(fun () -> Jide_controller.Server.stop_background server)
+      loop
   in
   loop ()
 
