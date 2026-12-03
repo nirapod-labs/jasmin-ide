@@ -154,3 +154,20 @@
 (cram
  (applies_to parity)
  (deps %{exe:parity.exe}))
+
+; The constant-time check against jasmin-ct. It needs jasmin-ct and a corpus,
+; neither of which this repository carries, so `dune runtest` runs only its
+; self-test: the reading of jasmin-ct's output, and a run over small programs
+; with a stand-in for jasmin-ct, including a planted verdict, place, message
+; and typing difference that must each be seen. The measurement is
+; `ct_parity.exe --jasmin-ct <path> --corpus <release> [--cases <list>]`.
+
+(executable
+ (name ct_parity)
+ (modules ct_parity)
+ (libraries jide_harness jide_jasmin jide_lang unix))
+
+(rule
+ (alias runtest)
+ (action
+  (run %{exe:ct_parity.exe} --selftest)))
