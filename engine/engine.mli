@@ -377,3 +377,57 @@ val diagnostics_of_check :
     compiler never saw; a default of 0 shifts nothing. A diagnostic of a file
     reached through a [require] is not one of these: {!analysis.required}
     names its file and carries it. *)
+
+(** {1 Constant-time checks}
+
+    The checkers of [jasmin-ct], run on the program a document belongs to.
+    The engine says what to run and reads what it read; it does not decide
+    when, and it never runs one itself: a check can take seconds, so the
+    caller runs {!constant_time_request.run} in a process of its own. *)
+
+type constant_time_file = {
+  path : string;  (** the file, as a normalised path *)
+  text : string;  (** the bytes the spans index, as the check read them *)
+  diagnostics : Jide_lang.Diagnostic.t list;  (** what was found in it *)
+}
+
+type constant_time = {
+  entry : string;  (** the file the program was read from, normalised *)
+  checkers : string list;
+      (** the checkers that ran, ["ct"] and ["sct"]; empty when the program
+          does not type or no deciding function carries a signature *)
+  files : constant_time_file list;
+      (** the files that hold a finding, each once, sorted by path; empty when
+          every checker that ran passed *)
+  reads : (string * string option) list;
+      (** every path the check read and a digest of what it got, as
+          {!analysis.reads} *)
+}
+(** What one check found. It is plain data, so it crosses a process. *)
+
+type constant_time_request = {
+  entry : string;  (** the program's file, normalised *)
+  key : string;
+      (** a digest of the entry and the settings it is checked under: two
+          requests with one key and the same file texts give one result *)
+  run : unit -> constant_time;
+      (** the check itself, read through the engine's reader as it is when
+          [run] is called: an open buffer first, then the disk *)
+}
+
+val constant_time_request : t -> uri:string -> constant_time_request option
+(** [constant_time_request t ~uri] is the check of the program the open
+    document [uri] belongs to: the entry it is checked in, or the document
+    itself when it is an entry or no entry requires it, under that entry's
+    architecture and include paths and the project's [doit]. [None] for a
+    document that is not open or names no file, and for one where neither
+    the document nor any file its last analysis read holds the word [ct] or
+    [sct] followed by [=]: such a program has no signature, so a check would
+    run nothing. *)
+
+val constant_time_fresh : t -> constant_time -> bool
+(** [constant_time_fresh t result] is true while every file [result] read
+    still reads the same, from an open buffer or the disk. *)
+
+val program_entry_of : t -> uri:string -> string option
+(** The normalised entry {!constant_time_request} would check for [uri]. *)

@@ -13,7 +13,8 @@
       "dependencies": {
         "Keccak": "../libjade/src/fips202",
         "Word": { "x86-64": "../word-intel", "armv8a": "../word-arm" }
-      }
+      },
+      "doit": true
     }
     v}
 
@@ -34,6 +35,9 @@ type t = {
   dependencies : (string * dependency) list;
       (** where [from NAME require] finds [NAME], as absolute paths, in the
           order written *)
+  doit : bool;
+      (** the constant-time checkers run as [jasmin-ct --doit] would: only
+          DOIT instructions on secrets, checked after instruction lowering *)
 }
 
 val empty : t

@@ -275,8 +275,8 @@ let test_an_unknown_field () =
   let text = lines [ "{"; "  \"arch\": \"x86-64\""; "}" ] in
   one_problem "unknown field" text (parse text) ~line:2 ~fragment:"\"arch\""
     ~message:
-      "unknown field `arch`. The fields are `jasmin`, `entry` and \
-       `dependencies`"
+      "unknown field `arch`. The fields are `jasmin`, `entry`, `dependencies` \
+       and `doit`"
     ~severity:error;
   let text = {|{ "$schema": "https://example.org/s.json" }|} in
   check_messages "a schema link is not a field" (parse text) []

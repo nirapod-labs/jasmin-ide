@@ -2,9 +2,13 @@ type dependency =
   | Folder of string
   | By_arch of (Jide_jasmin.Adapter.arch * string) list
 
-type t = { entries : string list; dependencies : (string * dependency) list }
+type t = {
+  entries : string list;
+  dependencies : (string * dependency) list;
+  doit : bool;
+}
 
-let empty = { entries = []; dependencies = [] }
+let empty = { entries = []; dependencies = []; doit = false }
 
 let idirs project ~arch =
   List.filter_map
@@ -217,7 +221,7 @@ let compiler_version () =
   | last :: _ -> last
   | [] -> Jide_jasmin.Adapter.jasmin_version
 
-let fields = [ "jasmin"; "entry"; "dependencies" ]
+let fields = [ "jasmin"; "entry"; "dependencies"; "doit" ]
 
 let is_identifier name =
   name <> ""
@@ -418,6 +422,14 @@ let parse ?path text =
               | "entry" -> { project with entries = entries member }
               | "dependencies" ->
                   { project with dependencies = dependencies member }
+              | "doit" -> (
+                  match member.value with
+                  | Jsonc.Bool doit -> { project with doit }
+                  | other ->
+                      error Jide_lang.Code.invalid_project_value member.span
+                        (Printf.sprintf "`doit` takes true or false, not %s"
+                           (Jsonc.kind other));
+                      project)
               | unknown ->
                   error Jide_lang.Code.unknown_project_field key_span
                     (Printf.sprintf "unknown field `%s`. The fields are %s"
