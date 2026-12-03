@@ -208,8 +208,16 @@ let rec symbol_of_item (index : Index.t) (item : Index.item) : Types.symbol =
     | Some declaration -> declaration.detail
     | None -> None
   in
+  (* A client drops the whole outline over one symbol with an empty name,
+     and [require ""] gives one, so it is shown as written. *)
+  let name =
+    match item.item_name with
+    | None -> require_name
+    | Some "" -> "\"\""
+    | Some name -> name
+  in
   {
-    Types.name = Option.value ~default:require_name item.item_name;
+    Types.name;
     detail;
     kind = symbol_kind item.item_kind;
     span = item.item_span;

@@ -85,7 +85,9 @@ matches nothing. Without such a name, the intrinsics the code calls decide.
 Code with neither is checked as x86-64, `jasminc`'s default.
 
 **Include paths.** For `from NAME require "f.jinc"`, the server binds `NAME` to
-the project folder holding every file required through it. When several
+the project folder holding every file required through it, or the most of them
+when a path is missing, so a typo in one `require` breaks only that one. When
+several
 folders qualify, an entry named for an architecture takes the folder named for
 it, and a portable entry takes the folder named for none. Any tie left goes to
 the folder sharing most name parts with the entry, so

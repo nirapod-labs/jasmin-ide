@@ -576,6 +576,9 @@ let test_folders_come_from_the_tree () =
         ( "units/x86_64-avx2.jazz",
           Some "from Word require \"word.jinc\"\nfrom K require \"k.jinc\"\n" );
         ("units/none.jazz", Some "from Gone require \"gone.jinc\"\n");
+        ( "units/typing.jazz",
+          Some "from Common require \"util.jinc\"\nfrom Common require \"ut\"\n"
+        );
       ]
   in
   let seen, check_captures = captured () in
@@ -583,7 +586,12 @@ let test_folders_come_from_the_tree () =
   Jide_engine.Engine.set_root engine (Some root);
   List.iter
     (fun name -> ignore (open_and_check engine root name))
-    [ "units/aarch64.jazz"; "units/x86_64-avx2.jazz"; "units/none.jazz" ];
+    [
+      "units/aarch64.jazz";
+      "units/x86_64-avx2.jazz";
+      "units/none.jazz";
+      "units/typing.jazz";
+    ];
   let idirs name =
     Option.value ~default:[] (Option.map snd (List.assoc_opt name !seen))
   in
@@ -599,7 +607,10 @@ let test_folders_come_from_the_tree () =
   check "folders: named like the entry"
     (List.assoc_opt "K" (idirs "x86_64-avx2.jazz")
     = Some (path_of root "src/avx2"));
-  check "folders: none leaves the name unbound" (idirs "none.jazz" = [])
+  check "folders: none leaves the name unbound" (idirs "none.jazz" = []);
+  check "folders: a path no folder holds leaves the others bound"
+    (List.assoc_opt "Common" (idirs "typing.jazz")
+    = Some (path_of root "src/common"))
 
 let test_a_jinc_takes_its_entry_settings () =
   let root =
