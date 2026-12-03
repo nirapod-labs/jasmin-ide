@@ -47,3 +47,8 @@
  (name test_source)
  (modules test_source)
  (libraries jide_jasmin jide_lang jasmin.jasmin unix))
+
+(test
+ (name test_constant_time)
+ (modules test_constant_time)
+ (libraries jide_jasmin jide_lang))
