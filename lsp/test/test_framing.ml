@@ -377,6 +377,30 @@ let test_waits_for_nothing () =
   check "end of input ends the read" (Jide_lsp.Framing.read channels = None);
   close_in_noerr ic
 
+(* A descriptor in [also] that becomes readable ends the wait early, and the
+   answer is still about the input: false, since a read would block. With
+   the input ready as well the answer is true. The timeout is long, so an
+   [also] the wait ignored would show as a wait that took it all. *)
+let test_also_ends_the_wait () =
+  let r, w = Unix.pipe () in
+  let ic = Unix.in_channel_of_descr r in
+  let oc = Unix.out_channel_of_descr w in
+  let channels = Jide_lsp.Framing.create ~input:ic ~output:stdout in
+  let other_r, other_w = Unix.pipe () in
+  ignore (Unix.write_substring other_w "x" 0 1);
+  let started = Unix.gettimeofday () in
+  let ready = Jide_lsp.Framing.wait ~also:[ other_r ] channels ~timeout:5.0 in
+  let took = Unix.gettimeofday () -. started in
+  check "a readable also alone is no reason to read" (not ready);
+  check "a readable also ends the wait early" (took < 2.0);
+  output_string oc (frame {|{"jsonrpc":"2.0","method":"exit"}|});
+  flush oc;
+  check "the input and an also both ready is a reason to read"
+    (Jide_lsp.Framing.wait ~also:[ other_r ] channels ~timeout:5.0);
+  List.iter Unix.close [ other_r; other_w ];
+  close_out oc;
+  close_in_noerr ic
+
 (* A stream a bad header poisoned has nothing left to read, and that is
    exactly what a wait has to report: ready, so the caller's next read is
    end of input. The bug this pins down made the wait look at the descriptor
@@ -524,6 +548,7 @@ let () =
   test_braces_in_strings ();
   test_non_json_body ();
   test_waits_for_nothing ();
+  test_also_ends_the_wait ();
   test_poisoned_stream_is_ready ();
   test_null_params_is_absent ();
   test_other_params_kept ();
