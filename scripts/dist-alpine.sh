@@ -35,7 +35,7 @@ printf 'size: %s bytes\n' "$(wc -c </tmp/server-1 | tr -d ' ')"
 report=$(ldd /tmp/server-1 2>&1 || true)
 printf '%s\n' "$report"
 case $report in
-*'not a dynamic executable'* | *'statically linked'*) ;;
+*'not a dynamic executable'* | *'statically linked'* | *'Not a valid dynamic program'*) ;;
 *)
 	printf 'the build is not a static link\n' >&2
 	exit 1
