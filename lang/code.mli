@@ -246,7 +246,9 @@ val compiler_warning : t
 
 val not_constant_time : t
 (** A value the [#[ct]] signatures say is secret reaches a branch, an
-    address, a variable-time operator or a public result. *)
+    address, a variable-time operator or a public result. Also given when
+    the checker rejects a signature: a wrong number of levels, a result
+    level no argument names, or an export function with none. *)
 
 val not_speculative_constant_time : t
 (** The same, under speculative execution, as the [#[sct]] signatures

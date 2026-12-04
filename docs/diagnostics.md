@@ -827,6 +827,12 @@ message is "x has type secret it needs to be public".
 Compute the result without that use of the secret, for example with a mask
 instead of a branch. If the value is not secret, say so in the signature.
 
+The same code is given when the checker rejects a signature: one with the
+wrong number of levels ("invalid constant time signature"), a result level
+no argument names, such as a misspelt `public`, or an export function with no
+signature next to one that has one ("export functions should be fully
+annotated").
+
 ### not-speculative-constant-time
 
 The speculative constant-time checker found a value that may be secret, or
@@ -834,19 +840,16 @@ may be secret when the processor mispredicts a branch, where only a public
 value may go. The message is the checker's sentence.
 
 ```jasmin
-#[sct = "secret -> public"]
-export fn f(reg u64 x) -> reg u64 {
-  reg u64 y;
-  y = 0;
-  if (x == 0) {
-    y = 1;
-  }
-  return y;
+#[sct = "transient -> ()"]
+export fn f(reg u64 x) {
+  x = [x];
 }
 ```
 
-Here the diagnostic covers the whole `if`, and the message is
-"x ==64u (64u) 0 has type #secret but should be at most #public".
+Here `x` is public on the correct path but may hold anything under
+misprediction, so it cannot be an address. The constant-time checker accepts
+the program, and the message is "x has type #transient but should be at most
+#public".
 
 Remove the use of the secret, as for `not-constant-time`. A value that is
 public only on the correct path needs a misspeculation flag: start one with

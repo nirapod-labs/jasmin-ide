@@ -151,10 +151,11 @@ infers a folder only for a name neither of them binds.
 - **Signature help.** Function and intrinsic calls.
 - **Rename.** Across every file of the project. A rename that would clash with
   another declaration is refused, and the message names it.
-- **Constant-time checks.** When an export function carries
-  `#[ct = "..."]`, the server runs `jasmin-ct` on the program. When one
-  carries `#[sct = "..."]`, it runs both `jasmin-ct` (which reads the SCT
-  signature) and `jasmin-ct --sct`, as libjade does. In a program that
+- **Constant-time checks.** The server has the checkers of `jasmin-ct` built
+  in. When an export function carries `#[ct = "..."]`, it runs the
+  constant-time checker on the program. When one carries `#[sct = "..."]`, it
+  runs that checker, which reads the SCT signature, and the speculative one of
+  `jasmin-ct --sct` as well, as libjade does. In a program that
   exports nothing, any function's annotation counts. The program is the entry a
   `.jinc` is checked in, with the unsaved text of open files, and it is
   checked once it types, in a separate process, two programs at a time. A

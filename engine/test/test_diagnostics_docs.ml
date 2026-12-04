@@ -227,7 +227,14 @@ let () =
                     (Printf.sprintf
                        "%s: its program makes the server emit it, got [%s]" name
                        (String.concat ", " got))
-                    (List.mem name got)
+                    (List.mem name got);
+                  if Code.stage code = Code.Constant_time then
+                    check
+                      (Printf.sprintf
+                         "%s: its program makes the checkers emit nothing \
+                          else, got [%s]"
+                         name (String.concat ", " got))
+                      (List.for_all (String.equal name) got)
               | other ->
                   check
                     (Printf.sprintf

@@ -57,7 +57,7 @@ over `CORPUS`.
 | `parity` | `JASMINC` | verdict and first error of `jasmin-lsp check` and `jasminc -until_cstexp`, on every architecture a path names |
 | `parity-tree` | `JASMIN2TEX` | the parse tree, and its printing against the release's `jasmin2tex` |
 | `parity-uses` | | the declaration each typed variable use resolves to |
-| `ct-parity` | `JASMIN_CT` | verdict, place and message of the constant-time checks against `jasmin-ct` and `jasmin-ct --sct`, on every file with a `#[ct]` or `#[sct]` signature. `--cases` takes a list of other programs with their flags |
+| `ct-parity` | `JASMIN_CT` | verdict, place and message of the constant-time checks against `jasmin-ct` and `jasmin-ct --sct`, on every file with a `#[ct]` or `#[sct]` signature in `CORPUS` and in its sibling `CCT`. `CT_CASES` adds a list of other programs with their flags (`--cases`) |
 | `parity-mutants` | `JASMINC` | the first error on one-token mutants. `test/parity/compiler-defects.tsv` lists mutants the compiler gets wrong |
 | `calls` | | one reference per typed call |
 | `completion-scope` | `JASMINC` | completion against the resolver's scope, and after `#` against `jasminc -help-intrinsics` |
@@ -144,7 +144,7 @@ The server is one thread waiting on its input. Parsing, typing and every
 request run there. The constant-time checks don't: `controller/background.ml`
 forks a child per program, at most two at once, which runs the checkers with
 its standard streams on `/dev/null` and sends the result back over a pipe. The
-server kills a child when its program changes, at shutdown, and after 20
+server kills a child when its program changes, at shutdown, and after 60
 seconds. The child also sets an alarm a little past that limit, so it ends
 even if the server dies first. There is no `fork` on Windows, so a Windows
 build runs no constant-time check.
