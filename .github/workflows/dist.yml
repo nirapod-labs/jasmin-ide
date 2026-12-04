@@ -194,7 +194,10 @@ jobs:
 
       - name: Validate the VS Code extension
         working-directory: editor/code
+        env:
+          JASMIN_LSP: ${{ runner.temp }}/assets/linux-x86_64/jasmin-lsp-${{ inputs.version }}-linux-x86_64
         run: |
+          chmod 755 "$JASMIN_LSP"
           pnpm install --frozen-lockfile
           pnpm run validate
 
