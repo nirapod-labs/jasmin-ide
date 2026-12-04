@@ -1798,7 +1798,7 @@ module Make (A : Arch_full.Arch) = struct
           Options.apply ();
           let idirs = with_jasmin_path idirs in
           let parsed = Parse.parse ~name:file text in
-          if Parse.failed parsed || Parse.diagnostics parsed <> [] then None
+          if Parse.failed parsed then None
           else
             let typed, environment =
               type_items ~resolve ~budget:max_diagnostics

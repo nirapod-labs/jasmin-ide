@@ -73,7 +73,8 @@ module Make (A : Arch_full.Arch) = struct
       in
       let cp = Conv.cuprog_of_prog prog in
       match Compile.compile (module A) stop prog cp with
-      | Utils0.Ok _ -> prog
+      | Utils0.Ok _ ->
+          failwith "the compiler ended before the pass the check runs after"
       | Utils0.Error e ->
           raise
             (Utils.HiError
