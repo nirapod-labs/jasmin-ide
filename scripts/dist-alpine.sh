@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-apk add --no-cache build-base musl-dev gmp-dev \
+apk add --no-cache build-base musl-dev gmp-dev pkgconf bash \
 	opam tar bzip2 curl git ca-certificates coreutils
 apk info -v
 
@@ -9,10 +9,10 @@ cp -a /src /work
 cd /work
 opam init --bare --disable-sandboxing --no-setup
 opam switch create jasmin-ide --packages=ocaml-base-compiler.4.14.4
-opam install --switch jasmin-ide --locked --deps-only -y ./jasmin-lsp.opam.locked
-opam install --switch jasmin-ide --deps-only -y ./vendor/requirements.opam
+opam install --switch jasmin-ide --locked --deps-only --no-depexts -y ./jasmin-lsp.opam.locked
+opam install --switch jasmin-ide --deps-only --no-depexts -y ./vendor/requirements.opam
 sh vendor/fetch.sh
-printf '(env (_ (link_flags (-ccopt -static -ccopt -no-pie))))\n' >/tmp/dune-workspace
+printf '(lang dune 3.24)\n(env (_ (link_flags (-ccopt -static -ccopt -no-pie))))\n' >/tmp/dune-workspace
 
 for pass in 1 2; do
 	opam exec --switch jasmin-ide -- dune build --root . --profile release \

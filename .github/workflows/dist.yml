@@ -86,7 +86,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/gmp"
           cp "$archive" "$RUNNER_TEMP/gmp/libgmp.a"
           # -L ahead of zarith's own, so -lgmp resolves to the archive
-          printf '(env (_ (link_flags (-ccopt -L%s))))\n' "$RUNNER_TEMP/gmp" >"$RUNNER_TEMP/dune-workspace"
+          printf '(lang dune 3.24)\n(env (_ (link_flags (-ccopt -L%s))))\n' "$RUNNER_TEMP/gmp" >"$RUNNER_TEMP/dune-workspace"
           for pass in 1 2; do
             opam exec -- dune build --root . --profile release \
               --build-dir "$RUNNER_TEMP/build-$pass" \
