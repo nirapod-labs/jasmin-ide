@@ -641,6 +641,128 @@ let test_closing_the_last_document_cancels () =
   check "close: the loop may block" (Server.time_to_next server = None);
   check "close: no child is left" (no_children ())
 
+(* [failing] with both signatures deleted: the program types and carries
+   nothing to check. *)
+let unsigned_failing =
+  String.concat "\n"
+    (List.filter
+       (fun line -> not (String.starts_with ~prefix:"#[ct" line))
+       (String.split_on_char '\n' failing))
+
+(* Deleting every signature takes the finding down with the next publish,
+   though no check runs to replace it. *)
+let test_deleting_the_signatures_drops_the_finding () =
+  let root, uri = project [ ("lookup.jazz", failing) ] in
+  let uri = uri "lookup.jazz" in
+  let server = create () in
+  initialize server ~root;
+  ignore (did_open server ~uri ~text:failing);
+  ignore (settle server);
+  check "unsigned: the first result carries the finding"
+    (match last (for_uri uri (wait "unsigned" server)) with
+    | Some params -> one_finding_at ~line:9 ~character:20 params
+    | None -> false);
+  ignore (did_change server ~uri ~version:2 ~text:unsigned_failing);
+  (match for_uri uri (settle server) with
+  | [ params ] ->
+      check "unsigned: published for version 2" (version params = Some 2);
+      check "unsigned: without the finding" (findings params = [])
+  | _ -> check "unsigned: one publish for the new version" false);
+  check "unsigned: no check runs" (Server.background_fds server = []);
+  ignore (did_close server ~uri)
+
+(* The same for a finding in a closed file: once the entry neither carries a
+   signature nor requires the file, the file's finding is cleared. *)
+let test_deleting_the_signatures_clears_a_closed_file () =
+  let root, uri = project [ ("lib.jinc", library); ("main.jazz", entry) ] in
+  let main = uri "main.jazz" and lib = uri "lib.jinc" in
+  let server = create () in
+  initialize server ~root;
+  ignore (did_open server ~uri:main ~text:entry);
+  ignore (settle server);
+  check "unsigned closed: the finding is published against the file"
+    (match last (for_uri lib (wait "unsigned closed" server)) with
+    | Some params -> one_finding_at ~line:9 ~character:20 params
+    | None -> false);
+  ignore (did_change server ~uri:main ~version:2 ~text:unsigned);
+  (match last (for_uri lib (settle server)) with
+  | Some params ->
+      check "unsigned closed: the file is cleared" (diagnostics params = [])
+  | None -> check "unsigned closed: the file is published again" false);
+  ignore (did_close server ~uri:main)
+
+(* Two programs require one closed file and both find the same thing in it.
+   The file shows the finding once, and closing one program leaves the
+   finding the other still reports. *)
+let test_a_closed_file_two_programs_require () =
+  let root, uri =
+    project [ ("lib.jinc", library); ("a.jazz", entry); ("b.jazz", entry) ]
+  in
+  let a = uri "a.jazz" and b = uri "b.jazz" and lib = uri "lib.jinc" in
+  let server = create () in
+  initialize server ~root;
+  ignore (did_open server ~uri:a ~text:entry);
+  ignore (did_open server ~uri:b ~text:entry);
+  ignore (settle server);
+  check "two programs: two checks run"
+    (List.length (Server.background_fds server) = 2);
+  check "two programs: the file shows the finding once"
+    (match last (for_uri lib (wait "two programs" server)) with
+    | Some params -> one_finding_at ~line:9 ~character:20 params
+    | None -> false);
+  (match last (for_uri lib (did_close server ~uri:a)) with
+  | Some params ->
+      check "two programs: closing one keeps the other's finding"
+        (one_finding_at ~line:9 ~character:20 params)
+  | None -> ());
+  match last (for_uri lib (did_close server ~uri:b)) with
+  | Some params ->
+      check "two programs: closing both clears the file"
+        (diagnostics params = [])
+  | None -> check "two programs: the last close clears the file" false
+
+(* A request that waits for a free process while its program stops typing
+   never runs: it would check the text that no longer types, find nothing,
+   and take the finding down. *)
+let test_a_queued_check_for_changed_text_is_dropped () =
+  let names = [ "a.jazz"; "b.jazz"; "c.jazz" ] in
+  let root, uri = project (List.map (fun name -> (name, failing)) names) in
+  let a = uri "a.jazz" and b = uri "b.jazz" and c = uri "c.jazz" in
+  let server = create () in
+  initialize server ~root;
+  ignore (did_open server ~uri:c ~text:failing);
+  ignore (settle server);
+  check "queued: c carries its finding"
+    (match last (for_uri c (wait "queued, c" server)) with
+    | Some params -> one_finding_at ~line:9 ~character:20 params
+    | None -> false);
+  ignore (did_open server ~uri:a ~text:failing);
+  ignore (did_open server ~uri:b ~text:failing);
+  ignore (settle server);
+  check "queued: two checks run" (List.length (Server.background_fds server) = 2);
+  ignore (did_change server ~uri:c ~version:2 ~text:(failing ^ "\n"));
+  ignore (settle server);
+  check "queued: c waits" (List.length (Server.background_fds server) = 2);
+  let broken =
+    failing
+    ^ "export fn broken() -> reg u64 {\n\
+      \  reg u64 r;\n\
+      \  r = nowhere;\n\
+      \  return r;\n\
+       }\n"
+  in
+  ignore (did_change server ~uri:c ~version:3 ~text:broken);
+  (match for_uri c (settle server) with
+  | [ params ] ->
+      check "queued: the broken text keeps the finding"
+        (one_finding_at ~line:9 ~character:20 params)
+  | _ -> check "queued: one publish for the broken text" false);
+  let packets = wait "queued" server in
+  check "queued: no publish takes the finding down"
+    (List.for_all (one_finding_at ~line:9 ~character:20) (for_uri c packets));
+  List.iter (fun uri -> ignore (did_close server ~uri)) [ a; b; c ];
+  check "queued: no child is left" (no_children ())
+
 let test_shutdown_kills_checks () =
   let root, uri = project [ ("lookup.jazz", failing) ] in
   let uri = uri "lookup.jazz" in
@@ -669,6 +791,10 @@ let () =
     test_a_result_for_changed_text_is_dropped ();
     test_a_check_past_its_limit_is_stopped ();
     test_closing_the_last_document_cancels ();
+    test_deleting_the_signatures_drops_the_finding ();
+    test_deleting_the_signatures_clears_a_closed_file ();
+    test_a_closed_file_two_programs_require ();
+    test_a_queued_check_for_changed_text_is_dropped ();
     test_shutdown_kills_checks ();
     check "the suite leaves no child" (no_children ());
     remove_directories ();
