@@ -109,11 +109,11 @@
             "off"
           ],
           "enumDescriptions": [
-            "Run the constant-time checks of jasmin-ct that a program's ct and sct annotations ask for.",
+            "Run the built-in constant-time checks that a program's ct and sct annotations ask for.",
             "Run no constant-time check."
           ],
           "default": "auto",
-          "markdownDescription": "Constant-time checks: `auto` runs `jasmin-ct` on a program whose export functions carry `#[ct = ...]` or `#[sct = ...]`, and `off` runs none."
+          "markdownDescription": "Constant-time checks: `auto` runs the constant-time checker of `jasmin-ct`, built into the server, on a program whose export functions carry `#[ct = ...]`, and for `#[sct = ...]` the speculative one as well; `off` runs none."
         }
       }
     }

@@ -79,8 +79,9 @@ anything else in the table:
 - `diagnostics.delay`, the delay before the server checks a document again
   after a change. It takes 50 to 1000 milliseconds and defaults to 250.
 - `constantTime.check`, `"auto"` or `"off"`, defaulting to `"auto"`. `auto`
-  runs `jasmin-ct` on a program whose export functions carry `#[ct = ...]` or
-  `#[sct = ...]`, and `off` runs no constant-time check.
+  runs the constant-time checker of `jasmin-ct`, built into the server, on a
+  program whose export functions carry `#[ct = ...]`, and for `#[sct = ...]`
+  the speculative one as well; `off` runs no constant-time check.
 
 ```json
 {
