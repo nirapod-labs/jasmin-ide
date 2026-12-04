@@ -47,7 +47,11 @@ UTF-8. A message may be written over several lines.
 #sleep <ms>            wait before sending the next message
 #close                 close the server's standard input
 #expect-timeout <ms>   no message may arrive within <ms>
+#expect-message <ms>   one message must arrive within <ms>, and is printed
 ```
+
+`#expect-message` is how a session waits for a notification the server sends
+on its own, with no request outstanding.
 
 A message with an `id` that is not `null` is a request: the client waits for
 its reply. A message without one is a notification, and the client never
@@ -105,7 +109,8 @@ server. Each request that arrives consumes the next step of the script:
   before replying" is provoked;
 - a script that runs out leaves the request unanswered.
 
-`#expect-timeout` belongs to the client and is refused in a script.
+`#expect-timeout` and `#expect-message` belong to the client and are refused
+in a script.
 
 ## Layout
 

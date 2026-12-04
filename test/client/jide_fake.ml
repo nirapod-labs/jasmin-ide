@@ -41,7 +41,8 @@ let transport ~(script : Jide_session.step list) : Jide_client.transport =
           pending := rest;
           ready_at := now () +. (float_of_int milliseconds /. 1000.);
           produce ()
-      | Jide_session.Expect_timeout _ :: rest ->
+      | (Jide_session.Expect_timeout _ | Jide_session.Expect_message _) :: rest
+        ->
           pending := rest;
           produce ()
       | Jide_session.Close :: rest ->

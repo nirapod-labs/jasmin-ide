@@ -38,10 +38,9 @@ let send transport body =
   | Sys_error message -> Error message
   | Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
 
-(* Read one message and print its line. A server may send notifications
-   while a reply is outstanding: those are printed too, and reading goes on
-   until the reply itself arrives. *)
-let rec receive ~out transport ~timeout_ms =
+(* Read one message and print its line; the answer says whether it was a
+   reply. *)
+let receive_one ~out transport ~timeout_ms =
   match transport.recv ~timeout_ms with
   | Error error -> Error (error_failure error)
   | Ok body -> (
@@ -54,8 +53,15 @@ let rec receive ~out transport ~timeout_ms =
           | Ok message ->
               output_string out (Jide_normalise.line message ^ "\n");
               flush out;
-              if Jide_normalise.is_reply json then Ok ()
-              else receive ~out transport ~timeout_ms))
+              Ok (Jide_normalise.is_reply json)))
+
+(* A server may send notifications while a reply is outstanding: those are
+   printed too, and reading goes on until the reply itself arrives. *)
+let rec receive ~out transport ~timeout_ms =
+  match receive_one ~out transport ~timeout_ms with
+  | Error failure -> Error failure
+  | Ok true -> Ok ()
+  | Ok false -> receive ~out transport ~timeout_ms
 
 let run ~out ~transport ~timeout_ms steps =
   let rec go = function
@@ -76,6 +82,10 @@ let run ~out ~transport ~timeout_ms steps =
               match receive ~out transport ~timeout_ms with
               | Error failure -> Error failure
               | Ok () -> go rest))
+    | Jide_session.Expect_message milliseconds :: rest -> (
+        match receive_one ~out transport ~timeout_ms:milliseconds with
+        | Error failure -> Error failure
+        | Ok _ -> go rest)
     | Jide_session.Expect_timeout milliseconds :: rest -> (
         match transport.recv ~timeout_ms:milliseconds with
         | Error Jide_framing.Timeout -> go rest
