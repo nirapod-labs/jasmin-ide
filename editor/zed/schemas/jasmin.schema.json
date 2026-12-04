@@ -46,6 +46,12 @@
           }
         ]
       }
+    },
+    "doit": {
+      "type": "boolean",
+      "default": false,
+      "description": "Run the constant-time checks as jasmin-ct --doit: only DOIT instructions may take secrets, and the program is checked after instruction lowering.",
+      "markdownDescription": "Run the constant-time checks as `jasmin-ct --doit`: only DOIT instructions may take secrets, and the program is checked after instruction lowering."
     }
   },
   "definitions": {

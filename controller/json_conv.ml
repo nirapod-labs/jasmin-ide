@@ -416,3 +416,37 @@ let rec value_at_first paths json =
 
 let delay_of_settings settings = value_at_first settings_delay_paths settings
 let delay_of_initialize params = value_at_first initialize_delay_paths params
+
+(* The constant-time setting, in the same shapes as the delay. "auto" runs
+   the checkers a program's signatures ask for and "off" runs none; any other
+   value is no answer, so the setting in force stays. *)
+let settings_constant_time_paths =
+  [
+    [ "jasminIde"; "constantTime"; "check" ];
+    [ "constantTime"; "check" ];
+    [ "constantTime.check" ];
+    [ "settings"; "jasminIde"; "constantTime"; "check" ];
+    [ "settings"; "constantTime"; "check" ];
+  ]
+
+let initialize_constant_time_paths =
+  [ [ "initializationOptions"; "constantTime"; "check" ] ]
+
+let constant_time_of_json = function
+  | `String "auto" -> Some true
+  | `String "off" -> Some false
+  | _ -> None
+
+let rec first_constant_time paths json =
+  match paths with
+  | [] -> None
+  | path :: rest -> (
+      match Option.bind (value_at path json) constant_time_of_json with
+      | Some value -> Some value
+      | None -> first_constant_time rest json)
+
+let constant_time_of_settings settings =
+  first_constant_time settings_constant_time_paths settings
+
+let constant_time_of_initialize params =
+  first_constant_time initialize_constant_time_paths params

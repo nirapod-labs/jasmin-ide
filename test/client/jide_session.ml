@@ -7,6 +7,7 @@ type step =
   | Sleep of int
   | Close
   | Expect_timeout of int
+  | Expect_message of int
 
 let words text =
   String.split_on_char ' ' text
@@ -30,9 +31,13 @@ let parse_directive text =
       Result.map
         (fun ms -> Expect_timeout ms)
         (parse_milliseconds "#expect-timeout" argument)
+  | [ "#expect-message"; argument ] ->
+      Result.map
+        (fun ms -> Expect_message ms)
+        (parse_milliseconds "#expect-message" argument)
   | [ name ] ->
-      if name = "#sleep" || name = "#expect-timeout" then
-        Error (Printf.sprintf "%s needs a number of milliseconds" name)
+      if name = "#sleep" || name = "#expect-timeout" || name = "#expect-message"
+      then Error (Printf.sprintf "%s needs a number of milliseconds" name)
       else Error (Printf.sprintf "unknown directive %S" name)
   | name :: _ -> Error (Printf.sprintf "unknown directive %S" name)
   | [] -> Error "empty directive"
@@ -89,10 +94,12 @@ let parse_file path =
   | exception Sys_error message -> Error message
 
 (* The fake server sends replies; it cannot ask the client to expect a
-   timeout. *)
+   timeout or a message. *)
 let check_script steps =
   if List.exists (function Expect_timeout _ -> true | _ -> false) steps then
     Error "a fake-server script cannot use the #expect-timeout directive"
+  else if List.exists (function Expect_message _ -> true | _ -> false) steps
+  then Error "a fake-server script cannot use the #expect-message directive"
   else Ok steps
 
 let parse_script_string text = Result.bind (parse_string text) check_script

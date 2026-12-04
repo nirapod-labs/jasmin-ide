@@ -220,8 +220,12 @@ let session_file_errors () =
   in
   check "session file errors"
     (directive "#frobnicate 1" && directive "#sleep" && directive "#sleep soon"
+    && directive "#expect-message"
+    && (match Jide_session.parse_script_string "#expect-timeout 10" with
+       | Error _ -> true
+       | Ok _ -> false)
     &&
-    match Jide_session.parse_script_string "#expect-timeout 10" with
+    match Jide_session.parse_script_string "#expect-message 10" with
     | Error _ -> true
     | Ok _ -> false)
 
@@ -283,6 +287,25 @@ let expect_timeout () =
   in
   check "expect-timeout reports an unexpected reply"
     (violated.code = 2 && violated.output = "")
+
+let expect_message () =
+  let notification =
+    {|{"jsonrpc":"2.0","method":"window/logMessage","params":{"type":3,"message":"hi"}}|}
+  in
+  let arrived =
+    run_transport ~timeout_ms:1000 ~session:{|#expect-message 1000|}
+      (raw_transport (Jide_framing.encode notification))
+  in
+  check "expect-message prints a notification sent unasked"
+    (arrived.code = 0
+    && arrived.output = "- window/logMessage {\"message\":\"hi\",\"type\":3}\n"
+    );
+  let missing =
+    run_transport ~timeout_ms:1000 ~session:{|#expect-message 1000|}
+      (raw_transport "")
+  in
+  check "expect-message fails when nothing comes"
+    (missing.code <> 0 && missing.output = "")
 
 let deterministic_output () =
   let session =
@@ -416,6 +439,7 @@ let () =
   end_of_input ();
   server_notification ();
   expect_timeout ();
+  expect_message ();
   deterministic_output ();
   command_line ();
   binary_twice ();

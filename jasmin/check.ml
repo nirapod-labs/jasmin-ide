@@ -1782,4 +1782,36 @@ module Make (A : Arch_full.Arch) = struct
             })
     | exception exn ->
         { empty with diagnostics = [ Error.diagnostic_of_exn exn ] }
+
+  (** [program ~resolve ~file ~text ~idirs] is the program [file] types to,
+      read the way {!check} reads it: a [require] goes through [resolve], so
+      an open buffer is used as it stands. It is [None] unless the file parses
+      and types with no error, in itself or in any file it requires, because
+      only such a program is one the compiler would go on to compile. The
+      declarations are the ones [Compile.parse_file] returns for the same
+      files, in the same order. Nothing raises: a failure is [None]. *)
+  let program ~(resolve : lookup) ~(file : string) ~(text : string)
+      ~(idirs : (string * string) list) :
+      (unit, A.extended_op) Prog.pmod_item list option =
+    match
+      Warnings.with_capture (fun () ->
+          Options.apply ();
+          let idirs = with_jasmin_path idirs in
+          let parsed = Parse.parse ~name:file text in
+          if Parse.failed parsed then None
+          else
+            let typed, environment =
+              type_items ~resolve ~budget:max_diagnostics
+                ~dropped:(Parse.dropped parsed)
+                ~recovered:(Parse.recovered parsed) ~context:[] ~file ~text
+                ~items:(Parse.items parsed) ~idirs ~floor:None ~preprocess:false
+            in
+            match environment with
+            | Some environment
+              when typed.diagnostics = [] && typed.required = [] ->
+                Some (Pretyping.Env.decls environment)
+            | _ -> None)
+    with
+    | program, _printed -> program
+    | exception _ -> None
 end

@@ -101,6 +101,7 @@ let without_program =
     "internal-error";
     "analysis-failed";
     "nesting-too-deep";
+    "constant-time-check-stopped";
     "file-too-large";
     "unreadable-project-file";
   ]
@@ -128,6 +129,21 @@ let emitted ~libraries entry =
   @ List.map
       (fun (warning : Jide_jasmin.Warnings.t) -> Code.name warning.code)
       result.warnings
+
+(* The codes the constant-time checkers emit for a program, as the server
+   runs them after the program types. *)
+let constant_time_codes ~libraries entry =
+  let resolve path = List.assoc_opt (Filename.basename path) libraries in
+  match
+    Jide_jasmin.Constant_time.check ~resolve x86_64 linux
+      ~file:"/docs/example.jazz" ~text:entry ~idirs:[] ~doit:false
+  with
+  | Jide_jasmin.Constant_time.Checked { findings; _ } ->
+      List.filter_map
+        (fun (finding : Jide_jasmin.Constant_time.finding) ->
+          Jide_lang.Diagnostic.code_name finding.diagnostic)
+        findings
+  | Not_typed | Not_annotated -> []
 
 (* The project is read as a file on disk, because a path is only looked for
    when it names one: the directory is one that does not exist. *)
@@ -201,15 +217,24 @@ let () =
               match entries with
               | [ entry ] ->
                   let got =
-                    if Code.stage code = Code.Project then
-                      project_codes entry.text
-                    else emitted ~libraries entry.text
+                    match Code.stage code with
+                    | Code.Project -> project_codes entry.text
+                    | Code.Constant_time ->
+                        constant_time_codes ~libraries entry.text
+                    | _ -> emitted ~libraries entry.text
                   in
                   check
                     (Printf.sprintf
                        "%s: its program makes the server emit it, got [%s]" name
                        (String.concat ", " got))
-                    (List.mem name got)
+                    (List.mem name got);
+                  if Code.stage code = Code.Constant_time then
+                    check
+                      (Printf.sprintf
+                         "%s: its program makes the checkers emit nothing \
+                          else, got [%s]"
+                         name (String.concat ", " got))
+                      (List.for_all (String.equal name) got)
               | other ->
                   check
                     (Printf.sprintf

@@ -132,6 +132,8 @@ val create :
   ?locate:locate ->
   ?delay:int ->
   ?now:(unit -> float) ->
+  ?constant_time:bool ->
+  ?constant_time_timeout:float ->
   unit ->
   t
 (** [create ~log ?engine ?features ?analysis ?locate ?delay ?now ()] is a
@@ -142,7 +144,11 @@ val create :
     its own. [locate] is the engine's answers, {!locate} over [engine] unless a
     test supplies its own. [features] are the engine's answers to the editing
     requests, and {!Features.unavailable} when it is not given: every one of
-    them is then answered with the empty answer the protocol has for it. *)
+    them is then answered with the empty answer the protocol has for it.
+    [constant_time] is whether the constant-time checks run before a client
+    setting says otherwise: true unless the platform cannot fork, where they
+    never run. [constant_time_timeout] is the time limit of one check, 60
+    seconds unless a test supplies its own. *)
 
 val delay : t -> int
 (** The debounce in force, in milliseconds. *)
@@ -169,8 +175,27 @@ val time_to_next : t -> float option
 (** [time_to_next t] is how long a loop may wait for input before it has to
     call {!analyse_due}: the time left on the earliest debounce, in seconds,
     [Some 0.] when a document is already due, and [None] when no document
-    waits, so the loop may block. It is [None] as well while the server is
+    waits and no constant-time check runs, so the loop may block. A running
+    check counts with its time limit, so a check that hangs is stopped on
+    time. It is [None] as well while the server is
     not [Running], because nothing is analysed then. *)
+
+val background_fds : t -> Unix.file_descr list
+(** The descriptors of the constant-time checks that are running. A loop
+    waits on them beside its input, and calls {!poll_background} when its
+    wait ends. *)
+
+val poll_background : t -> Jide_lsp.Framing.packet list
+(** Collect every constant-time check that finished or ran past its time
+    limit, without waiting, start the checks that were waiting for a free
+    process, and return the packets that publish what changed. A check's
+    findings are published with the typing diagnostics of each open document
+    they lie in, and against their own file when it is not open. A result for
+    a program that changed while it ran is dropped. *)
+
+val stop_background : t -> unit
+(** Kill every constant-time check, running or waiting. [shutdown] and
+    [exit] do it too. *)
 
 val ensure_checked : t -> uri:string -> Jide_lsp.Framing.packet list
 (** Analyse the document now when its text is newer than its last analysis,

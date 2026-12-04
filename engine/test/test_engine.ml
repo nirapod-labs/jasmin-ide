@@ -1450,6 +1450,55 @@ let test_reloading_projects_reads_the_file_again () =
       Engine.reload_projects engine;
       check_bool "reloaded: the new project applies" (errors () > 0))
 
+(* A program whose required file lies under a project file of its own. The
+   project above the entry asks for [doit] and the one above the required
+   file names the same entry without it. Both documents belong to the one
+   program, so both ask for the same check: the entry's project decides. *)
+let test_doit_comes_from_the_entry's_project () =
+  with_temp_dir (fun directory ->
+      let directory = Unix.realpath directory in
+      let sub = Filename.concat directory "sub" in
+      Sys.mkdir sub 0o700;
+      let main = Filename.concat directory "main.jazz" in
+      let lib = Filename.concat sub "lib.jinc" in
+      let lib_text =
+        "#[ct = \"public \xe2\x86\x92 public\"]\n\
+         fn id(reg u64 x) -> reg u64 {\n\
+        \  return x;\n\
+         }\n"
+      in
+      let main_text =
+        "require \"sub/lib.jinc\"\n\
+         #[ct = \"public \xe2\x86\x92 public\"]\n\
+         export fn run(reg u64 x) -> reg u64 {\n\
+        \  reg u64 r = id(x);\n\
+        \  return r;\n\
+         }\n"
+      in
+      write_file (Filename.concat directory "jasmin.json") {|{ "doit": true }|};
+      write_file
+        (Filename.concat sub "jasmin.json")
+        {|{ "entry": "../main.jazz" }|};
+      write_file main main_text;
+      write_file lib lib_text;
+      let engine = Engine.create () in
+      Engine.set_root engine (Some directory);
+      let main_uri = uri_of_path main and lib_uri = uri_of_path lib in
+      open_text engine ~uri:main_uri ~version:1 main_text;
+      open_text engine ~uri:lib_uri ~version:1 lib_text;
+      check_bool "doit: both documents belong to the entry"
+        (Engine.program_entry_of engine ~uri:main_uri
+         = Engine.program_entry_of engine ~uri:lib_uri
+        && Engine.program_entry_of engine ~uri:main_uri <> None);
+      let key uri =
+        Option.map
+          (fun (request : Engine.constant_time_request) -> request.key)
+          (Engine.constant_time_request engine ~uri)
+      in
+      check_bool "doit: the entry asks for a check" (key main_uri <> None);
+      check_bool "doit: both documents ask for the same check"
+        (key main_uri = key lib_uri))
+
 let () =
   test "the check reads an open buffer" test_the_check_reads_an_open_buffer;
   test "a changed buffer makes the analysis stale"
@@ -1521,6 +1570,8 @@ let () =
   test "resolve handles the empty path and the root" test_resolve_special_paths;
   test "resolve without a root is refused" test_resolve_without_root;
   test "the analysis key follows a file" test_analysis_key_follows_a_file;
+  test "doit comes from the entry's project"
+    test_doit_comes_from_the_entry's_project;
   if !failures > 0 then (
     Printf.printf "\n%d tests, %d failed checks\n" !tests !failures;
     exit 1)

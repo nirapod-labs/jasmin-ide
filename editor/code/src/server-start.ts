@@ -12,6 +12,7 @@
 export interface LaunchSettings {
   readonly serverArgs: readonly string[];
   readonly diagnosticsDelay: number;
+  readonly constantTimeCheck: "auto" | "off";
 }
 
 /** The diagnostics section of those options: the one setting it carries. */
@@ -19,9 +20,18 @@ export interface DiagnosticsOptions {
   readonly delay: number;
 }
 
-/** The `initialize` options the client sends. The server reads `diagnostics.delay`. */
+/** The constant-time section of those options: the one setting it carries. */
+export interface ConstantTimeOptions {
+  readonly check: "auto" | "off";
+}
+
+/**
+ * The `initialize` options the client sends. The server reads
+ * `diagnostics.delay` and `constantTime.check`.
+ */
 export interface InitializationOptions {
   readonly diagnostics: DiagnosticsOptions;
+  readonly constantTime: ConstantTimeOptions;
 }
 
 /** The one transport the server offers: the protocol on standard input and output. */
@@ -42,8 +52,9 @@ export interface ServerLaunch {
  * takes no argument to serve, so an installation that leaves the setting at
  * its default is started with an empty argument list.
  *
- * The delay is nested in `diagnostics`, the name the server reads. Nothing
- * beside it carries the same number: one setting, one wire shape.
+ * The delay is nested in `diagnostics` and the constant-time setting in
+ * `constantTime`, the names the server reads. Nothing beside either carries
+ * the same value: one setting, one wire shape.
  */
 export function planServerLaunch(command: string, settings: LaunchSettings): ServerLaunch {
   return {
@@ -51,7 +62,8 @@ export function planServerLaunch(command: string, settings: LaunchSettings): Ser
     args: [...settings.serverArgs],
     transport: "stdio",
     initializationOptions: {
-      diagnostics: {delay: settings.diagnosticsDelay}
+      diagnostics: {delay: settings.diagnosticsDelay},
+      constantTime: {check: settings.constantTimeCheck}
     }
   };
 }

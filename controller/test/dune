@@ -1,3 +1,16 @@
 (tests
- (names test_server test_json_conv test_debounce)
- (libraries jide_controller jide_lsp jide_engine jide_lang jsonrpc yojson))
+ (names
+  test_server
+  test_json_conv
+  test_debounce
+  test_background
+  test_carry
+  test_constant_time)
+ (libraries
+  jide_controller
+  jide_lsp
+  jide_engine
+  jide_lang
+  jsonrpc
+  yojson
+  unix))

@@ -1006,3 +1006,178 @@ let file_changed t ~entries_changed =
     Hashtbl.reset t.discovered;
     Hashtbl.reset t.folder_lists;
     forget_analyses t)
+
+type constant_time_file = {
+  path : string;
+  text : string;
+  diagnostics : Jide_lang.Diagnostic.t list;
+}
+
+type constant_time = {
+  entry : string;
+  checkers : string list;
+  files : constant_time_file list;
+  reads : (string * string option) list;
+}
+
+type constant_time_request = {
+  entry : string;
+  key : string;
+  run : unit -> constant_time;
+}
+
+(* The entry a document's program is: the entry it is checked in, or the
+   document itself when it is an entry or no entry requires it. *)
+let program_entry t (document : Document.t) file =
+  match context_for t document file with
+  | context -> Option.value ~default:file (Context.entry context)
+  | exception _ -> file
+
+(* Whether a text may hold a [ct] or [sct] attribute: the word [ct] or [sct]
+   followed by [=]. A miss is certain and a hit is only a reason to look, so a
+   program none of whose files has one is never sent to a check. *)
+let may_carry_signature text =
+  let length = String.length text in
+  let identifier c =
+    match c with
+    | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true
+    | _ -> false
+  in
+  let rec equals_after index =
+    if index >= length then false
+    else
+      match text.[index] with
+      | ' ' | '\t' | '\n' | '\r' -> equals_after (index + 1)
+      | '=' -> true
+      | _ -> false
+  in
+  let rec scan index =
+    if index + 1 >= length then false
+    else if
+      text.[index] = 'c'
+      && text.[index + 1] = 't'
+      && (index + 2 >= length || not (identifier text.[index + 2]))
+      &&
+      let before =
+        if index > 0 && text.[index - 1] = 's' then index - 1 else index
+      in
+      (before = 0 || not (identifier text.[before - 1]))
+      && equals_after (index + 2)
+    then true
+    else scan (index + 1)
+  in
+  scan 0
+
+(* The program a document belongs to may be a target of the checkers: the
+   document or a file its last analysis read may hold a signature. *)
+let worth_checking t (document : Document.t) =
+  may_carry_signature (Document.text document)
+  ||
+  match Hashtbl.find_opt t.analyses (key_of (Document.uri document)) with
+  | None -> false
+  | Some analysis ->
+      List.exists
+        (fun (path, _) ->
+          match read_file t path with
+          | Some text -> may_carry_signature text
+          | None -> false)
+        analysis.reads
+
+let constant_time_request t ~uri =
+  match Hashtbl.find_opt t.documents (key_of uri) with
+  | None -> None
+  | Some document when not (worth_checking t document) -> None
+  | Some document -> (
+      match Document.path document with
+      | None -> None
+      | Some file ->
+          let entry = Context.normalise (program_entry t document file) in
+          let settings = settings_for t document in
+          (* [doit] is read from the project file above the entry, as the
+             entry's architecture and bindings are: every document of one
+             program then asks for the same check. *)
+          let doit =
+            (project_above t (Filename.dirname entry)).Project.project
+              .Project.doit
+          in
+          let key =
+            digest
+              (Marshal.to_string (entry, settings, doit) [ Marshal.No_sharing ])
+          in
+          let run () =
+            let read, recorded = recording_reader t in
+            let nothing = { entry; checkers = []; files = []; reads = [] } in
+            match read entry with
+            | None -> { nothing with reads = recorded () }
+            | Some raw -> (
+                let bom, body = strip_bom raw in
+                match
+                  Jide_jasmin.Constant_time.check ~resolve:read settings.arch
+                    settings.call_conv ~file:entry ~text:body
+                    ~idirs:settings.idirs ~doit
+                with
+                | Not_typed | Not_annotated ->
+                    { nothing with reads = recorded () }
+                | Checked { checkers; findings } ->
+                    let path_of (finding : Jide_jasmin.Constant_time.finding) =
+                      match finding.file with
+                      | Some path when not (Context.equal path entry) ->
+                          Context.normalise path
+                      | _ -> entry
+                    in
+                    let paths =
+                      List.sort_uniq String.compare (List.map path_of findings)
+                    in
+                    let files =
+                      List.filter_map
+                        (fun path ->
+                          let own = String.equal path entry in
+                          let text = if own then Some raw else read path in
+                          Option.map
+                            (fun text ->
+                              {
+                                path;
+                                text;
+                                diagnostics =
+                                  List.filter_map
+                                    (fun (finding :
+                                           Jide_jasmin.Constant_time.finding) ->
+                                      if String.equal (path_of finding) path
+                                      then
+                                        Some
+                                          (if own then
+                                             Jide_lang.Diagnostic.shift
+                                               finding.diagnostic bom
+                                           else finding.diagnostic)
+                                      else None)
+                                    findings;
+                              })
+                            text)
+                        paths
+                    in
+                    {
+                      entry;
+                      checkers =
+                        List.map Jide_jasmin.Constant_time.checker_name checkers;
+                      files;
+                      reads = recorded ();
+                    })
+          in
+          Some { entry; key; run })
+
+let constant_time_fresh t (result : constant_time) =
+  not
+    (List.exists
+       (fun (path, before) ->
+         not
+           (Option.equal String.equal before
+              (Option.map digest (read_file t path))))
+       result.reads)
+
+let program_entry_of t ~uri =
+  match Hashtbl.find_opt t.documents (key_of uri) with
+  | None -> None
+  | Some document ->
+      Option.map
+        (fun file -> Context.normalise (program_entry t document file))
+        (Document.path document)

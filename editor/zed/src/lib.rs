@@ -389,17 +389,17 @@ fn asset_name(version: &str, platform: &str) -> String {
     format!("{SERVER_BINARY}-{version}-{platform}")
 }
 
-/// Passes through the initialization options the server understands, and drops
-/// the rest of the user's table.
+/// Passes through the initialization options the server understands,
+/// `diagnostics.delay` and `constantTime.check`, and drops the rest of the
+/// user's table.
 fn forward_initialization_options(options: &Map<String, Value>) -> Map<String, Value> {
     let mut forwarded = Map::new();
-    if let Some(delay) = options
-        .get("diagnostics")
-        .and_then(|diagnostics| diagnostics.get("delay"))
-    {
-        let mut diagnostics = Map::new();
-        diagnostics.insert("delay".to_string(), delay.clone());
-        forwarded.insert("diagnostics".to_string(), Value::Object(diagnostics));
+    for (section, key) in [("diagnostics", "delay"), ("constantTime", "check")] {
+        if let Some(value) = options.get(section).and_then(|table| table.get(key)) {
+            let mut table = Map::new();
+            table.insert(key.to_string(), value.clone());
+            forwarded.insert(section.to_string(), Value::Object(table));
+        }
     }
     forwarded
 }
@@ -460,6 +460,8 @@ mod tests {
             r#"{
                 "arch": "arm",
                 "diagnostics": { "delay": 500, "unused": true },
+                "constantTime": { "check": "off", "unused": 1 },
+                "constantTimeCheck": "off",
                 "trace": "verbose"
             }"#,
         )
@@ -471,10 +473,27 @@ mod tests {
         let forwarded = forward_initialization_options(options);
         let expected: Value = zed::serde_json::from_str(
             r#"{
-                "diagnostics": { "delay": 500 }
+                "diagnostics": { "delay": 500 },
+                "constantTime": { "check": "off" }
             }"#,
         )
         .expect("the expected table");
+        assert_eq!(Value::Object(forwarded), expected);
+    }
+
+    #[test]
+    fn one_known_option_is_forwarded_without_the_other() {
+        let options: Value =
+            zed::serde_json::from_str(r#"{ "constantTime": { "check": "auto" } }"#)
+                .expect("a table of initialization options");
+        let forwarded = forward_initialization_options(
+            options
+                .as_object()
+                .expect("the fixture is a table of initialization options"),
+        );
+        let expected: Value =
+            zed::serde_json::from_str(r#"{ "constantTime": { "check": "auto" } }"#)
+                .expect("the expected table");
         assert_eq!(Value::Object(forwarded), expected);
     }
 

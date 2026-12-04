@@ -36,7 +36,7 @@ val read : t -> read_result
     is rewritten; a [params] of any other type is still refused, because a
     frame whose member has the wrong type is malformed and is dropped. *)
 
-val wait : t -> timeout:float -> bool
+val wait : ?also:Unix.file_descr list -> t -> timeout:float -> bool
 (** [wait t ~timeout] is [true] when a read has something to do: bytes are
     already buffered, the input has some within [timeout] seconds, or the
     stream was poisoned, in which case the next read is end of input at once
@@ -47,7 +47,11 @@ val wait : t -> timeout:float -> bool
     The three answers rest on one rule: [wait] is [true] exactly when the
     read that follows is not going to block. A caller that waits before
     every read therefore always reaches the read that reports a poisoned
-    stream, instead of waiting for a byte that stream will never deliver. *)
+    stream, instead of waiting for a byte that stream will never deliver.
+
+    [also] are more descriptors to wait on, such as a background job's
+    pipe: one of them becoming readable ends the wait early, and the answer
+    is still about the input alone, so the caller looks at them itself. *)
 
 val write : t -> packet -> unit
 (** Write one packet and flush. Raises [Sys_error] only when the output

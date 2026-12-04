@@ -1,5 +1,14 @@
-type stage = Parse | Annotation | Typing | Warning | Internal | Size | Project
-type source = Compiler | Server
+type stage =
+  | Parse
+  | Annotation
+  | Typing
+  | Warning
+  | Constant_time
+  | Internal
+  | Size
+  | Project
+
+type source = Compiler | Ct_checker | Server
 type tag = Unnecessary | Deprecated
 type t = { name : string; stage : stage; source : source; tags : tag list }
 
@@ -99,6 +108,15 @@ let redundant_pointer_return =
 let ill_formed_jasminpath = make "ill-formed-jasminpath" Warning Compiler []
 let compiler_warning = make "compiler-warning" Warning Compiler []
 
+(* The constant-time checkers *)
+let not_constant_time = make "not-constant-time" Constant_time Ct_checker []
+
+let not_speculative_constant_time =
+  make "not-speculative-constant-time" Constant_time Ct_checker []
+
+let constant_time_check_stopped =
+  make "constant-time-check-stopped" Constant_time Server []
+
 (* Failures *)
 let internal_error = make "internal-error" Internal Compiler []
 let analysis_failed = make "analysis-failed" Internal Server []
@@ -126,11 +144,15 @@ let stage_name = function
   | Annotation -> "annotation"
   | Typing -> "typing"
   | Warning -> "warning"
+  | Constant_time -> "constant-time"
   | Internal -> "internal"
   | Size -> "size"
   | Project -> "project"
 
-let source_name = function Compiler -> "jasmin" | Server -> "jasmin-lsp"
+let source_name = function
+  | Compiler -> "jasmin"
+  | Ct_checker -> "jasmin-ct"
+  | Server -> "jasmin-lsp"
 
 let documentation =
   "https://github.com/nirapod-labs/jasmin-ide/blob/main/docs/diagnostics.md"

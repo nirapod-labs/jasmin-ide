@@ -11,7 +11,7 @@ kind, by the code your editor shows beside the message.
 - **Code.** A stable name for the kind of problem, such as `unknown-variable`.
   It never changes once released, so you can filter on it. Your editor links
   it to the section of this page that has the same name.
-- **Source.** `jasmin` or `jasmin-lsp`, explained below.
+- **Source.** `jasmin`, `jasmin-ct` or `jasmin-lsp`, explained below.
 - **Tags.** `unused-variable` is drawn faded, as unnecessary code. Anything
   deprecated is drawn struck through.
 - **Related places.** A duplicate declaration points at the first one, with
@@ -21,8 +21,9 @@ kind, by the code your editor shows beside the message.
 ## Source
 
 The source is `jasmin` when `jasminc` itself would report the same thing for
-the same text, and `jasmin-lsp` when only the server reports it. That is
-decided by the code, with one exception for files that do not parse.
+the same text, `jasmin-ct` when `jasmin-ct` would, and `jasmin-lsp` when only
+the server reports it. That is decided by the code, with two exceptions: files
+that do not parse, and errors on the way to the constant-time checkers.
 
 `jasminc` reads the whole file before it types anything, so a file with a
 syntax error draws one report from it: the syntax error. The server goes on
@@ -44,8 +45,13 @@ Fix the syntax error and the same diagnostics become `jasmin` again. A file
 that parses has no such state: the server's typing is the compiler's own, item
 by item, and what it reports is the compiler's.
 
-The problems of the project file, the size limit and the server's own failures
-are always `jasmin-lsp`.
+Everything the constant-time checks report is `jasmin-ct`, because it is what
+`jasmin-ct` reports for the program. That includes an error before the checker
+runs, such as a compiler pass that fails when `doit` is set: it keeps the code
+it has everywhere else and takes the source `jasmin-ct`.
+
+The problems of the project file, the size limit, a constant-time check that
+stopped and the server's own failures are always `jasmin-lsp`.
 
 ## Writing messages
 
@@ -788,6 +794,80 @@ Write each entry as `NAME=PATH` and separate entries with `:`.
 
 Any other warning the compiler prints. The message is the compiler's.
 
+## Constant time
+
+These come from the checkers of `jasmin-ct`, which the server runs on a
+program once it types, when an export function carries a `ct` or `sct`
+annotation. The [user guide](user-guide.md#features) says when. Each checker
+stops at its first error, as `jasmin-ct` does, so a program shows at most one
+of each, in the file the error lies in.
+
+### not-constant-time
+
+The constant-time checker found a secret where only a public value may go: a
+branch or loop condition, an address, an array index, or an operand of an
+instruction whose timing may depend on it. The message is the checker's
+sentence, without its `constant type checker:` prefix.
+
+```jasmin
+#[ct = "secret -> public"]
+export fn f(reg u64 x) -> reg u64 {
+  reg u64 y;
+  y = 0;
+  if (x == 0) {
+    y = 1;
+  }
+  return y;
+}
+```
+
+Here the condition reads `x`, which the signature makes secret, and the
+message is "x has type secret it needs to be public".
+
+Compute the result without that use of the secret, for example with a mask
+instead of a branch. If the value is not secret, say so in the signature.
+
+The same code is given when the checker rejects a signature: one with the
+wrong number of levels ("invalid constant time signature"), a result level
+no argument names, such as a misspelt `public`, or an export function with no
+signature next to one that has one ("export functions should be fully
+annotated").
+
+### not-speculative-constant-time
+
+The speculative constant-time checker found a value that may be secret, or
+may be secret when the processor mispredicts a branch, where only a public
+value may go. The message is the checker's sentence.
+
+```jasmin
+#[sct = "transient -> ()"]
+export fn f(reg u64 x) {
+  x = [x];
+}
+```
+
+Here `x` is public on the correct path but may hold anything under
+misprediction, so it cannot be an address. The constant-time checker accepts
+the program, and the message is "x has type #transient but should be at most
+#public".
+
+Remove the use of the secret, as for `not-constant-time`. A value that is
+public only on the correct path needs a misspeculation flag: start one with
+`#init_msf`, update it with `#update_msf` at the start of each branch, and
+`#protect` the value before the use.
+
+### constant-time-check-stopped
+
+The check of the program did not finish, so the server has no verdict. Either
+it ran past 60 seconds and the server stopped it, or the process that ran it
+failed; the message says which. It is information, not an error, at the top of
+each open file of the program, and it goes away when a later check finishes.
+No short program makes it appear.
+
+Run `jasmin-ct` on the entry for the verdict. If the check failed, report it
+with the file, the server version and the message, as the contributing guide
+describes.
+
 ## Failures
 
 ### internal-error
@@ -856,13 +936,14 @@ A field the project file does not define.
 { "arch": "x86-64" }
 ```
 
-Remove it. The fields are `jasmin`, `entry` and `dependencies`. The server
-infers the architecture from the tree, so no field sets it.
+Remove it. The fields are `jasmin`, `entry`, `dependencies` and `doit`. The
+server infers the architecture from the tree, so no field sets it.
 
 ### invalid-project-value
 
 A value of the wrong type or form: a number where a folder goes, a name
-`from NAME` can't take, or an architecture the server doesn't know.
+`from NAME` can't take, an architecture the server doesn't know, or a `doit`
+that is not `true` or `false`.
 
 ```jsonc
 { "dependencies": { "Word": { "arm": "src/arm" } } }

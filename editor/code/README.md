@@ -51,9 +51,11 @@ needed. The universal package carries no server, so install it so that
 | `jasminIde.server.args` | `[]` | Extra arguments for the server. |
 | `jasminIde.trace.server` | `off` | Protocol trace: `off`, `messages` or `verbose`. Written to the Jasmin IDE output channel. |
 | `jasminIde.diagnostics.delay` | `250` | Delay in milliseconds before the server checks a file again after a change, from 50 to 1000. |
+| `jasminIde.constantTime.check` | `auto` | Constant-time checks: `auto` runs the constant-time checker of `jasmin-ct`, built into the server, on a program whose export functions carry `#[ct = ...]`, and for `#[sct = ...]` the speculative one as well; `off` runs none. |
 
 The delay reaches the server in its `initialize` request, so a new value
-applies after `Jasmin: Restart server`.
+applies after `Jasmin: Restart server`. A new constant-time setting applies at
+once.
 
 The server works out each entry's architecture and include paths from the
 source tree. A `jasmin.json` at the project root covers the rest, and the

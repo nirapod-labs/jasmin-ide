@@ -101,6 +101,19 @@
           "minimum": 50,
           "maximum": 1000,
           "description": "Delay in milliseconds before the server checks a file again after a change."
+        },
+        "jasminIde.constantTime.check": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "off"
+          ],
+          "enumDescriptions": [
+            "Run the built-in constant-time checks that a program's ct and sct annotations ask for.",
+            "Run no constant-time check."
+          ],
+          "default": "auto",
+          "markdownDescription": "Constant-time checks: `auto` runs the constant-time checker of `jasmin-ct`, built into the server, on a program whose export functions carry `#[ct = ...]`, and for `#[sct = ...]` the speculative one as well; `off` runs none."
         }
       }
     }

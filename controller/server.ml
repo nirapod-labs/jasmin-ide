@@ -70,15 +70,53 @@ type t = {
   published : (string, string list) Hashtbl.t;
       (** The uris each document's last analysis published required-file
           diagnostics for, so a file it no longer reports is cleared. *)
+  mutable constant_time : bool;
+      (** Whether the constant-time checkers run: the [constantTime.check]
+          setting, ["auto"] or ["off"]. *)
+  constant_time_timeout : float;
+  ct_results : (string, ct_stored) Hashtbl.t;
+      (** The last result of each program, by its normalised entry. *)
+  ct_running : (string, ct_job) Hashtbl.t;
+  mutable ct_waiting :
+    (string * Jide_engine.Engine.constant_time_request * int) list;
+      (** Programs waiting for a free process, oldest first, one per entry,
+          each with the generation it was asked for under. *)
+  ct_generations : (string, int) Hashtbl.t;
+      (** How many times each entry's program may have changed: a document of
+          it, or a file it read, changed. A result started under an older
+          generation describes text that is gone. *)
+  ct_published : (string, string list) Hashtbl.t;
+      (** The uris of closed files each entry's result was published
+          against. *)
 }
 
+and ct_stored = { key : string; generation : int; outcome : ct_outcome }
+
+and ct_outcome =
+  | Found of Jide_engine.Engine.constant_time
+  | Stopped of string  (** the check did not finish, and why *)
+
+and ct_job = {
+  job : Jide_engine.Engine.constant_time Background.t;
+  job_key : string;
+  job_generation : int;
+}
+
+(* Two checks at a time: each is a process of its own, and a third would
+   compete with the editor for the machine more than it would help. The
+   limit is wide because ML-DSA-87 in libjade takes about 15 s on a fast
+   laptop; it is there to end a check that never would. *)
+let max_running = 2
+let default_constant_time_timeout = 60.
 let default_delay = 250
 let min_delay = 50
 let max_delay = 1000
 let clamp_delay delay = max min_delay (min max_delay delay)
 
 let create ~log ?engine ?(features = Features.unavailable) ?analysis ?locate
-    ?(delay = default_delay) ?(now = fun () -> Unix.gettimeofday ()) () =
+    ?(delay = default_delay) ?(now = fun () -> Unix.gettimeofday ())
+    ?(constant_time = Background.supported)
+    ?(constant_time_timeout = default_constant_time_timeout) () =
   let engine =
     match engine with
     | Some engine -> engine
@@ -98,6 +136,13 @@ let create ~log ?engine ?(features = Features.unavailable) ?analysis ?locate
     exit_code = 1;
     shutdown_requested = false;
     published = Hashtbl.create 16;
+    constant_time = constant_time && Background.supported;
+    constant_time_timeout;
+    ct_results = Hashtbl.create 8;
+    ct_running = Hashtbl.create 2;
+    ct_waiting = [];
+    ct_generations = Hashtbl.create 8;
+    ct_published = Hashtbl.create 8;
   }
 
 let delay t = t.delay
@@ -219,10 +264,19 @@ let root_of_initialize (params : Lsp.Types.InitializeParams.t) =
    Marking again restarts the wait, which is what makes a burst of keystrokes
    one analysis instead of one per keystroke. *)
 
+let generation t entry =
+  Option.value ~default:0 (Hashtbl.find_opt t.ct_generations entry)
+
+let bump_generation t ~uri =
+  match Jide_engine.Engine.program_entry_of t.engine ~uri with
+  | None -> ()
+  | Some entry -> Hashtbl.replace t.ct_generations entry (generation t entry + 1)
+
 let mark_stale t ~uri =
   match t.analysis with
   | None -> ()
   | Some _ ->
+      bump_generation t ~uri;
       Debounce.mark t.debounce ~uri
         ~deadline:(t.now () +. (float_of_int t.delay /. 1000.))
 
@@ -298,6 +352,265 @@ let clear_published t uris =
             ~diagnostics:[])
     uris
 
+(* The constant-time checks.
+
+   A document that types is followed by a check of its program, the entry it
+   belongs to, in a process of its own ({!Background}), so the loop goes on
+   serving while it runs. One check per program: two documents of one entry
+   share it, a check whose program changed is killed and started again, and a
+   check that runs past its time limit is killed and reported as stopped.
+
+   What a check found is published with the typing diagnostics of each open
+   document it lies in, moved onto the document's current text ({!Carry}), so
+   an edit elsewhere in the file does not take it down while the next check
+   runs. A finding in a file that is not open is published against that file,
+   as a required file's error is. A result for a program that changed while
+   the check ran is dropped: the check after it describes the text the user
+   sees. *)
+
+let document_path (document : Jide_engine.Document.t) =
+  Option.map Jide_engine.Context.normalise (Jide_engine.Document.path document)
+
+let stopped_diagnostic message =
+  Jide_lang.Diagnostic.make ~code:Jide_lang.Code.constant_time_check_stopped
+    ~severity:Jide_lang.Diagnostic.Information
+    (Jide_lang.Span.make ~start_byte:0 ~end_byte:0)
+    message
+
+(* The constant-time diagnostics of an open document, on its current text. *)
+let constant_time_for t (document : Jide_engine.Document.t) =
+  if not t.constant_time then []
+  else
+    match
+      Jide_engine.Engine.program_entry_of t.engine
+        ~uri:(Jide_engine.Document.uri document)
+    with
+    | None -> []
+    | Some entry -> (
+        match Hashtbl.find_opt t.ct_results entry with
+        | None -> []
+        | Some { outcome = Stopped message; _ } ->
+            [ stopped_diagnostic message ]
+        | Some { outcome = Found result; _ } -> (
+            match document_path document with
+            | None -> []
+            | Some path -> (
+                match
+                  List.find_opt
+                    (fun (file : Jide_engine.Engine.constant_time_file) ->
+                      String.equal file.path path)
+                    result.files
+                with
+                | None -> []
+                | Some file ->
+                    Carry.diagnostics ~before:file.text
+                      ~after:(Jide_engine.Document.text document)
+                      file.diagnostics)))
+
+(* The open documents whose program is [entry]. *)
+let documents_of t entry =
+  List.filter
+    (fun document ->
+      match
+        Jide_engine.Engine.program_entry_of t.engine
+          ~uri:(Jide_engine.Document.uri document)
+      with
+      | Some own -> String.equal own entry
+      | None -> false)
+    (Jide_engine.Engine.documents t.engine)
+
+let claimed_by_typing t uri =
+  Hashtbl.fold
+    (fun _ uris claimed -> claimed || List.mem uri uris)
+    t.published false
+
+(* The files that are not open which [entry]'s result reports on, each with
+   its uri. A file a typing check publishes a required-file error against is
+   left to that check: the two sets would replace each other. *)
+let closed_files t entry =
+  match Hashtbl.find_opt t.ct_results entry with
+  | Some { outcome = Found result; _ } when t.constant_time ->
+      List.filter_map
+        (fun (file : Jide_engine.Engine.constant_time_file) ->
+          let uri =
+            normalize_uri
+              (Jide_lang.Uri.to_string (Jide_lang.Uri.of_path file.path))
+          in
+          match Jide_engine.Engine.document t.engine ~uri with
+          | Some _ -> None
+          | None when claimed_by_typing t uri -> None
+          | None -> Some (uri, file))
+        result.files
+  | _ -> []
+
+(* Publish the set of one closed file. A file two programs require can hold
+   findings of both, and a publish replaces the whole set the client shows,
+   so the set is what every program's result says about the file, each
+   moved onto one text and each finding once. A file no result reports on
+   any more is cleared, unless a typing check publishes its own set for it. *)
+let publish_closed_file t uri =
+  let files =
+    List.concat_map
+      (fun entry ->
+        List.filter_map
+          (fun (own, file) -> if String.equal own uri then Some file else None)
+          (closed_files t entry))
+      (List.sort_uniq String.compare
+         (Hashtbl.fold (fun entry _ acc -> entry :: acc) t.ct_results []))
+  in
+  match files with
+  | [] -> if claimed_by_typing t uri then [] else clear_published t [ uri ]
+  | (first : Jide_engine.Engine.constant_time_file) :: _ ->
+      let diagnostics =
+        List.fold_left
+          (fun found diagnostic ->
+            if List.mem diagnostic found then found else found @ [ diagnostic ])
+          []
+          (List.concat_map
+             (fun (file : Jide_engine.Engine.constant_time_file) ->
+               Carry.diagnostics ~before:file.text ~after:first.text
+                 file.diagnostics)
+             files)
+      in
+      publish t ~uri ~version:None
+        ~lines:(Jide_lang.Line_index.create first.text)
+        ~diagnostics
+
+(* Publish what [entry]'s result says about files that are not open, and
+   republish what it said before and says no more, which leaves what other
+   programs say about the file. *)
+let publish_closed t entry =
+  let now = List.map fst (closed_files t entry) in
+  let before =
+    Option.value ~default:[] (Hashtbl.find_opt t.ct_published entry)
+  in
+  if now = [] then Hashtbl.remove t.ct_published entry
+  else Hashtbl.replace t.ct_published entry now;
+  List.concat_map (publish_closed_file t)
+    (List.filter (fun uri -> not (List.mem uri now)) before @ now)
+
+(* Publish a document again with its typing diagnostics and its
+   constant-time ones, when its typing result is for the text it has now.
+   A document waiting for its own check is left to that check. *)
+let republish t (document : Jide_engine.Document.t) =
+  let uri = Jide_engine.Document.uri document in
+  match t.analysis with
+  | None -> []
+  | Some analysis -> (
+      if Debounce.stale t.debounce ~uri then []
+      else
+        match guarded (fun () -> analysis.diagnostics ~uri) with
+        | Ok (Some (version, diagnostics))
+          when version = Jide_engine.Document.version document ->
+            publish t ~uri ~version:(Some version)
+              ~lines:(Jide_engine.Document.lines document)
+              ~diagnostics:(diagnostics @ constant_time_for t document)
+        | _ -> [])
+
+(* A request whose program changed while it waited is dropped, not started:
+   the child reads the buffers as they are when it forks, so it would check
+   text the request was never made for, possibly text that no longer types,
+   and its empty result would take the findings down. The change marked the
+   document for a new analysis, which asks again if the program types. *)
+let start_waiting t =
+  let rec fill () =
+    if Hashtbl.length t.ct_running < max_running then
+      match t.ct_waiting with
+      | [] -> ()
+      | (entry, _, queued) :: rest when queued <> generation t entry ->
+          t.ct_waiting <- rest;
+          fill ()
+      | ( entry,
+          (request : Jide_engine.Engine.constant_time_request),
+          job_generation )
+        :: rest -> (
+          t.ct_waiting <- rest;
+          match
+            Background.start ~timeout:t.constant_time_timeout ~now:(t.now ())
+              request.run
+          with
+          | Ok job ->
+              Hashtbl.replace t.ct_running entry
+                { job; job_key = request.key; job_generation };
+              fill ()
+          | Error message ->
+              t.log ("constant-time check not started: " ^ message);
+              fill ())
+  in
+  fill ()
+
+let cancel_entry t entry =
+  (match Hashtbl.find_opt t.ct_running entry with
+  | Some running ->
+      Background.cancel running.job;
+      Hashtbl.remove t.ct_running entry
+  | None -> ());
+  t.ct_waiting <-
+    List.filter (fun (e, _, _) -> not (String.equal e entry)) t.ct_waiting
+
+(* The program no longer carries a signature, so nothing of its last check
+   stands: the check is stopped and its result dropped. What that result put
+   on the other open documents of the program and on closed files is
+   published again without it; [uri] itself is published by the caller. *)
+let drop_constant_time t ~uri =
+  match Jide_engine.Engine.program_entry_of t.engine ~uri with
+  | None -> []
+  | Some entry ->
+      cancel_entry t entry;
+      start_waiting t;
+      if not (Hashtbl.mem t.ct_results entry) then []
+      else (
+        Hashtbl.remove t.ct_results entry;
+        List.concat_map
+          (fun document ->
+            if String.equal (Jide_engine.Document.uri document) uri then []
+            else republish t document)
+          (documents_of t entry)
+        @ publish_closed t entry)
+
+(* Run the check of a document's program unless the result held for it, or
+   the check already running, is for the program as it stands. The packets
+   are what a dropped result takes down. *)
+let schedule_constant_time t ~uri =
+  if not t.constant_time then []
+  else
+    match Jide_engine.Engine.constant_time_request t.engine ~uri with
+    | None -> drop_constant_time t ~uri
+    | Some request ->
+        let entry = request.entry in
+        let current = generation t entry in
+        let held =
+          match Hashtbl.find_opt t.ct_results entry with
+          | Some { key; outcome = Found result; _ } ->
+              String.equal key request.key
+              && Jide_engine.Engine.constant_time_fresh t.engine result
+          | Some { key; outcome = Stopped _; generation } ->
+              String.equal key request.key && generation = current
+          | None -> false
+        in
+        let running =
+          match Hashtbl.find_opt t.ct_running entry with
+          | Some job ->
+              String.equal job.job_key request.key
+              && job.job_generation = current
+          | None -> false
+        in
+        if not (held || running) then (
+          cancel_entry t entry;
+          t.ct_waiting <- t.ct_waiting @ [ (entry, request, current) ];
+          start_waiting t);
+        []
+
+(* The typing diagnostics hold no error: the program may type, so its
+   constant-time check is worth running. *)
+let types (diagnostics : Jide_lang.Diagnostic.t list) required =
+  required = []
+  && not
+       (List.exists
+          (fun (d : Jide_lang.Diagnostic.t) ->
+            d.severity = Jide_lang.Diagnostic.Error)
+          diagnostics)
+
 (* Analyse one document and return the packets that publish its result. A
    result for a version the document no longer has is dropped, never sent,
    and the document waits again: the client must not see a set that describes
@@ -355,10 +668,15 @@ let analyse t ~uri =
                         ~diagnostics:file.diagnostics)
                     required
                 in
+                let dropped =
+                  if types diagnostics required then
+                    schedule_constant_time t ~uri
+                  else []
+                in
                 publish t ~uri ~version:(Some version)
                   ~lines:(Jide_engine.Document.lines document)
-                  ~diagnostics
-                @ cleared @ files))
+                  ~diagnostics:(diagnostics @ constant_time_for t document)
+                @ cleared @ files @ dropped))
 
 let analyse_due t =
   match t.state with
@@ -370,7 +688,16 @@ let analyse_due t =
 let time_to_next t =
   match t.state with
   | Uninitialized | Shutting_down | Exited -> None
-  | Running -> Debounce.next_deadline t.debounce ~now:(t.now ())
+  | Running ->
+      let now = t.now () in
+      Hashtbl.fold
+        (fun _ running earliest ->
+          let left = Float.max 0. (Background.deadline running.job -. now) in
+          match earliest with
+          | None -> Some left
+          | Some best -> Some (Float.min best left))
+        t.ct_running
+        (Debounce.next_deadline t.debounce ~now)
 
 let ensure_checked t ~uri =
   match t.state with
@@ -380,6 +707,131 @@ let ensure_checked t ~uri =
       else (
         Debounce.clear t.debounce ~uri;
         analyse t ~uri)
+
+let outcome_files = function
+  | Some { outcome = Found result; _ } -> Some (result.checkers, result.files)
+  | Some { outcome = Stopped message; _ } -> Some ([ message ], [])
+  | None -> None
+
+(* Store a finished check and publish what changed because of it. *)
+let finish t entry (running : ct_job) outcome =
+  if running.job_generation <> generation t entry then []
+  else
+    let outcome =
+      match outcome with
+      | Background.Finished result -> Found result
+      | Background.Failed message ->
+          t.log ("constant-time check failed: " ^ entry ^ ": " ^ message);
+          Stopped ("the constant-time check failed: " ^ message)
+      | Background.Timed_out ->
+          t.log ("constant-time check timed out: " ^ entry);
+          Stopped
+            (Printf.sprintf
+               "the constant-time check ran past %g s and was stopped"
+               t.constant_time_timeout)
+    in
+    let documents = documents_of t entry in
+    let shown = List.map (constant_time_for t) documents in
+    let previous = Hashtbl.find_opt t.ct_results entry in
+    let stored =
+      { key = running.job_key; generation = running.job_generation; outcome }
+    in
+    Hashtbl.replace t.ct_results entry stored;
+    let own =
+      List.concat
+        (List.map2
+           (fun document before ->
+             if constant_time_for t document = before then []
+             else republish t document)
+           documents shown)
+    in
+    let closed =
+      if outcome_files previous = outcome_files (Some stored) then []
+      else publish_closed t entry
+    in
+    own @ closed
+
+let poll_background t =
+  let now = t.now () in
+  let finished =
+    Hashtbl.fold
+      (fun entry running found ->
+        match Background.step running.job ~now with
+        | Some outcome -> (entry, running, outcome) :: found
+        | None -> found)
+      t.ct_running []
+  in
+  let finished =
+    List.sort (fun (a, _, _) (b, _, _) -> String.compare a b) finished
+  in
+  List.iter (fun (entry, _, _) -> Hashtbl.remove t.ct_running entry) finished;
+  let packets =
+    List.concat_map
+      (fun (entry, running, outcome) ->
+        match guarded (fun () -> finish t entry running outcome) with
+        | Ok packets -> packets
+        | Error message ->
+            t.log ("constant-time result dropped: " ^ entry ^ ": " ^ message);
+            [])
+      finished
+  in
+  start_waiting t;
+  packets
+
+let background_fds t =
+  Hashtbl.fold
+    (fun _ running fds -> Background.fd running.job :: fds)
+    t.ct_running []
+
+let stop_background t =
+  Hashtbl.iter (fun _ running -> Background.cancel running.job) t.ct_running;
+  Hashtbl.reset t.ct_running;
+  t.ct_waiting <- []
+
+(* Forget the programs no open document belongs to any more. *)
+let collect_constant_time t =
+  let live =
+    List.filter_map
+      (fun document ->
+        Jide_engine.Engine.program_entry_of t.engine
+          ~uri:(Jide_engine.Document.uri document))
+      (Jide_engine.Engine.documents t.engine)
+  in
+  let entries =
+    List.sort_uniq String.compare
+      (Hashtbl.fold (fun entry _ acc -> entry :: acc) t.ct_results []
+      @ Hashtbl.fold (fun entry _ acc -> entry :: acc) t.ct_running []
+      @ Hashtbl.fold (fun entry _ acc -> entry :: acc) t.ct_published []
+      @ List.map (fun (entry, _, _) -> entry) t.ct_waiting)
+  in
+  List.concat_map
+    (fun entry ->
+      if List.mem entry live then []
+      else (
+        cancel_entry t entry;
+        Hashtbl.remove t.ct_results entry;
+        publish_closed t entry))
+    entries
+
+let set_constant_time t enabled =
+  let enabled = enabled && Background.supported in
+  if enabled = t.constant_time then []
+  else (
+    t.constant_time <- enabled;
+    t.log ("constant-time checks are now " ^ if enabled then "on" else "off");
+    if enabled then (
+      List.iter
+        (fun document -> mark_stale t ~uri:(Jide_engine.Document.uri document))
+        (Jide_engine.Engine.documents t.engine);
+      [])
+    else (
+      stop_background t;
+      let entries =
+        Hashtbl.fold (fun entry _ acc -> entry :: acc) t.ct_published []
+      in
+      Hashtbl.reset t.ct_results;
+      List.concat_map (publish_closed t) entries
+      @ List.concat_map (republish t) (Jide_engine.Engine.documents t.engine)))
 
 let set_delay t delay =
   let delay = clamp_delay delay in
@@ -393,9 +845,12 @@ let apply_settings t settings =
   | Some delay -> set_delay t delay
 
 let apply_initialize_options t params =
-  match Json_conv.delay_of_initialize params with
+  (match Json_conv.delay_of_initialize params with
   | None -> ()
-  | Some delay -> set_delay t delay
+  | Some delay -> set_delay t delay);
+  match Json_conv.constant_time_of_initialize params with
+  | None -> ()
+  | Some enabled -> ignore (set_constant_time t enabled : _ list)
 
 let handle_initialize t (params : Lsp.Types.InitializeParams.t) =
   match t.state with
@@ -412,12 +867,14 @@ let handle_shutdown t =
   | Running ->
       t.state <- Shutting_down;
       t.shutdown_requested <- true;
+      stop_background t;
       t.log "shutdown requested";
       Ok ()
   | Shutting_down | Exited -> Error `InvalidRequest
 
 let handle_exit t =
   t.exit_code <- (if t.shutdown_requested then 0 else 1);
+  stop_background t;
   t.state <- Exited;
   t.log "exiting"
 
@@ -457,9 +914,10 @@ let dispatch_notification t ~parameters
                   mark_stale t ~uri;
                   mark_dependents t ~uri)));
       []
-  | Lsp.Client_notification.TextDocumentDidClose params -> (
+  | Lsp.Client_notification.TextDocumentDidClose params ->
       let uri = normalize_uri (Lsp.Uri.to_string params.textDocument.uri) in
       let closed = Jide_engine.Engine.document t.engine ~uri in
+      let program = Jide_engine.Engine.program_entry_of t.engine ~uri in
       Jide_engine.Engine.close_document t.engine ~uri;
       Debounce.clear t.debounce ~uri;
       (* The file reads from the disk again, which may not be the buffer's
@@ -485,19 +943,37 @@ let dispatch_notification t ~parameters
       (* An empty set clears the file's diagnostics in the client. The
          version is the last one the document had, which is the text the
          client saw; a document the server never held is not published. *)
-      cleared
-      @
-      match closed with
-      | None -> []
-      | Some document ->
-          publish t ~uri
-            ~version:(Some (Jide_engine.Document.version document))
-            ~lines:(Jide_engine.Document.lines document)
-            ~diagnostics:[])
+      let collected = collect_constant_time t in
+      let own =
+        match closed with
+        | None -> []
+        | Some document ->
+            publish t ~uri
+              ~version:(Some (Jide_engine.Document.version document))
+              ~lines:(Jide_engine.Document.lines document)
+              ~diagnostics:[]
+      in
+      (* A finding of the program that lies in the closed file goes back
+         against the file's uri, after the clear above, while another
+         document keeps the program open. A result the closed buffer made
+         stale is left to the check its dependents start. *)
+      let findings =
+        match program with
+        | None -> []
+        | Some entry -> (
+            match Hashtbl.find_opt t.ct_results entry with
+            | Some { outcome = Found result; _ }
+              when Jide_engine.Engine.constant_time_fresh t.engine result ->
+                publish_closed t entry
+            | _ -> [])
+      in
+      cleared @ collected @ own @ findings
   | Lsp.Client_notification.Initialized -> []
-  | Lsp.Client_notification.ChangeConfiguration _ ->
+  | Lsp.Client_notification.ChangeConfiguration _ -> (
       apply_settings t parameters;
-      []
+      match Json_conv.constant_time_of_settings parameters with
+      | None -> []
+      | Some enabled -> set_constant_time t enabled)
   | Lsp.Client_notification.DidSaveTextDocument params ->
       let uri = normalize_uri (Lsp.Uri.to_string params.textDocument.uri) in
       file_changed t ~uri ~entries_changed:false;
@@ -888,10 +1364,12 @@ let dispatch_request t (request : Jsonrpc.Request.t) =
     | Error message ->
         [ reply_error request.id (error_code `InvalidRequest) message ]
     | Ok (E (Lsp.Client_request.Initialize params)) -> (
-        (* A client may send the debounce with its initialization options,
-           which the raw parameters carry as JSON. One shape is read:
-           initializationOptions.diagnostics.delay. *)
-        apply_initialize_options t (json_of_parameters request.params);
+        (* A client may send the debounce and the constant-time setting with
+           its initialization options, which the raw parameters carry as
+           JSON. They are read only from the first initialize: a second one
+           is refused and changes nothing. *)
+        if t.state = Uninitialized then
+          apply_initialize_options t (json_of_parameters request.params);
         match handle_initialize t params with
         | Some result -> [ reply_ok request.id result ]
         | None ->

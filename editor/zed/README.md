@@ -73,21 +73,30 @@ The server is started with the shell environment of the worktree, so it finds
 
 ## Settings passed to the server
 
-The server reads one option, the delay before it checks a document again
-after a change. It takes 50 to 1000 milliseconds and defaults to 250. The
-extension passes it on and drops anything else in the table.
+The server reads two options, and the extension passes them on and drops
+anything else in the table:
+
+- `diagnostics.delay`, the delay before the server checks a document again
+  after a change. It takes 50 to 1000 milliseconds and defaults to 250.
+- `constantTime.check`, `"auto"` or `"off"`, defaulting to `"auto"`. `auto`
+  runs the constant-time checker of `jasmin-ct`, built into the server, on a
+  program whose export functions carry `#[ct = ...]`, and for `#[sct = ...]`
+  the speculative one as well; `off` runs no constant-time check.
 
 ```json
 {
   "lsp": {
     "jasmin-lsp": {
       "initialization_options": {
-        "diagnostics": { "delay": 250 }
+        "diagnostics": { "delay": 250 },
+        "constantTime": { "check": "auto" }
       }
     }
   }
 }
 ```
+
+Both apply when the server starts.
 
 The server works out each entry's architecture and include paths from the
 source tree, and reads a `jasmin.json` at the project root for the rest. The

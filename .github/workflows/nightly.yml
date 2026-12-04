@@ -21,6 +21,7 @@ jobs:
       JASMIN_ROOT: ${{ github.workspace }}-jasminc
       JASMINC: ${{ github.workspace }}-jasminc/jasminc/bin/jasminc
       JASMIN2TEX: ${{ github.workspace }}-jasminc/jasminc/bin/jasmin2tex
+      JASMIN_CT: ${{ github.workspace }}-jasminc/jasminc/bin/jasmin-ct
       CORPUS: ${{ github.workspace }}-corpus/compiler/tests
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -62,7 +63,7 @@ jobs:
         run: sh scripts/ci-corpus.sh "$GITHUB_WORKSPACE-corpus"
 
       - name: Parity
-        run: make build oracle parity parity-tree parity-uses parity-mutants calls completion-scope intrinsics intrinsic-arity rename retype mutation
+        run: make build oracle parity parity-tree parity-uses parity-mutants ct-parity calls completion-scope intrinsics intrinsic-arity rename retype mutation
 
   context:
     name: context corpus

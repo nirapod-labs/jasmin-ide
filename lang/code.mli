@@ -19,13 +19,17 @@ type stage =
   | Annotation  (** Reading an annotation. *)
   | Typing  (** The compiler's typing and the passes that run before it ends. *)
   | Warning  (** A warning the compiler printed. *)
+  | Constant_time
+      (** The constant-time and speculative constant-time checkers, run on a
+          program that types. *)
   | Internal  (** A failure no input should cause. *)
   | Size  (** A limit on how much the server reads. *)
   | Project  (** The project file. *)
 
 (** Who reports the problem. [Compiler] is for what [jasminc] itself reports
-    for the same text; [Server] is for what only the server reports. *)
-type source = Compiler | Server
+    for the same text; [Ct_checker] for what [jasmin-ct] reports for it;
+    [Server] is for what only the server reports. *)
+type source = Compiler | Ct_checker | Server
 
 (** How an editor may draw the range, as the protocol's [DiagnosticTag]. *)
 type tag =
@@ -55,12 +59,12 @@ val tags : t -> tag list
 
 val stage_name : stage -> string
 (** The stage as the command-line checker prints it: ["parse"],
-    ["annotation"], ["typing"], ["warning"], ["internal"], ["size"] or
-    ["project"]. *)
+    ["annotation"], ["typing"], ["warning"], ["constant-time"], ["internal"],
+    ["size"] or ["project"]. *)
 
 val source_name : source -> string
-(** The value of the protocol's [source] field: ["jasmin"] for [Compiler] and
-    ["jasmin-lsp"] for [Server]. *)
+(** The value of the protocol's [source] field: ["jasmin"] for [Compiler],
+    ["jasmin-ct"] for [Ct_checker] and ["jasmin-lsp"] for [Server]. *)
 
 val documentation : string
 (** The address of the page that explains every code. *)
@@ -237,6 +241,22 @@ val ill_formed_jasminpath : t
 
 val compiler_warning : t
 (** Any other warning the compiler prints. *)
+
+(** {2 The constant-time checkers} *)
+
+val not_constant_time : t
+(** A value the [#[ct]] signatures say is secret reaches a branch, an
+    address, a variable-time operator or a public result. Also given when
+    the checker rejects a signature: a wrong number of levels, a result
+    level no argument names, or an export function with none. *)
+
+val not_speculative_constant_time : t
+(** The same, under speculative execution, as the [#[sct]] signatures
+    define it. *)
+
+val constant_time_check_stopped : t
+(** A constant-time check that did not finish: it ran past its time limit
+    or its process failed. *)
 
 (** {2 Failures} *)
 
