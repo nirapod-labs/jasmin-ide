@@ -1093,7 +1093,13 @@ let constant_time_request t ~uri =
       | Some file ->
           let entry = Context.normalise (program_entry t document file) in
           let settings = settings_for t document in
-          let doit = (project_of t document).Project.project.Project.doit in
+          (* [doit] is read from the project file above the entry, as the
+             entry's architecture and bindings are: every document of one
+             program then asks for the same check. *)
+          let doit =
+            (project_above t (Filename.dirname entry)).Project.project
+              .Project.doit
+          in
           let key =
             digest
               (Marshal.to_string (entry, settings, doit) [ Marshal.No_sharing ])

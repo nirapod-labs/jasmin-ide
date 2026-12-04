@@ -419,11 +419,11 @@ val constant_time_request : t -> uri:string -> constant_time_request option
 (** [constant_time_request t ~uri] is the check of the program the open
     document [uri] belongs to: the entry it is checked in, or the document
     itself when it is an entry or no entry requires it, under that entry's
-    architecture and include paths and the project's [doit]. [None] for a
-    document that is not open or names no file, and for one where neither
-    the document nor any file its last analysis read holds the word [ct] or
-    [sct] followed by [=]: such a program has no signature, so a check would
-    run nothing. *)
+    architecture and include paths and the [doit] of the project file above
+    the entry. [None] for a document that is not open or names no file, and
+    for one where neither the document nor any file its last analysis read
+    holds the word [ct] or [sct] followed by [=]: such a program has no
+    signature, so a check would run nothing. *)
 
 val constant_time_fresh : t -> constant_time -> bool
 (** [constant_time_fresh t result] is true while every file [result] read
