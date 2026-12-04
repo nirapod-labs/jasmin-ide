@@ -14,6 +14,7 @@ JOBS ?= 4
 CORPUS ?=
 JASMINC ?=
 JASMIN_CT ?=
+CT_CASES ?=
 JASMIN2TEX ?=
 CHECKS ?=
 JASMIN_TM_CORPUS ?=
@@ -97,7 +98,7 @@ parity:
 	$(call needs,CORPUS JASMINC,$(HARNESSES) && $(BIN)/test/parity/parity.exe --corpus "$(CORPUS)" --jasminc "$(JASMINC)" --jobs $(JOBS)$(if $(CHECKS), --checks "$(CHECKS)"))
 
 ct-parity:
-	$(call needs,CORPUS JASMIN_CT,$(HARNESSES) && $(BIN)/test/parity/ct_parity.exe --corpus "$(CORPUS)" --jasmin-ct "$(JASMIN_CT)" --jobs $(JOBS))
+	$(call needs,CORPUS JASMIN_CT,$(HARNESSES) && $(BIN)/test/parity/ct_parity.exe --corpus "$(CORPUS)"$(if $(wildcard $(CORPUS)/../CCT), --corpus "$(CORPUS)/../CCT") --jasmin-ct "$(JASMIN_CT)" --jobs $(JOBS)$(if $(CT_CASES), --cases "$(CT_CASES)"))
 
 parity-tree:
 	$(call needs,CORPUS JASMIN2TEX,$(HARNESSES) && $(BIN)/test/parity/parity_tree.exe --corpus "$(CORPUS)" --jasmin2tex "$(JASMIN2TEX)" --jobs $(JOBS)$(if $(CHECKS), --checks "$(CHECKS)"))

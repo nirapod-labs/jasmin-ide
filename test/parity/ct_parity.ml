@@ -12,8 +12,9 @@
       expected from [jasmin-ct] in every mode;
     - a program the check finds not typed must be one [jasmin-ct] rejects with
       a parse, typing or annotation error;
-    - a program with no deciding signature is not checked; [jasmin-ct] is run
-      on it to see that it types, and its verdict is printed, not compared.
+    - a program with no deciding signature is not checked, so [jasmin-ct]
+      must accept it or reject it only because an export function is not
+      fully annotated. Its verdict is printed.
 
     Cases come from two places:
 
@@ -465,7 +466,13 @@ let judge ~jasmin_ct case =
                    (show_error e)),
               None )
         | Accepts -> (Same, Some "jasmin-ct accepts")
-        | Rejects e -> (Same, Some ("jasmin-ct rejects: " ^ show_error e))
+        | Rejects e when contains e.message "should be fully annotated" ->
+            (Same, Some ("jasmin-ct rejects: " ^ show_error e))
+        | Rejects e ->
+            ( Differ
+                (Printf.sprintf "the check runs no checker, jasmin-ct does: %s"
+                   (show_error e)),
+              None )
       in
       {
         case;
@@ -756,6 +763,7 @@ message:no:fail.jazz) printf '"fail.jazz", line 10 (20-23):\nconstant type check
 *:yes:sct.jazz) printf '"sct.jazz", line 3 (2-10):\nspeculative constant type checker: x has type #transient but should be at most #public\n' >&2; exit 1 ;;
 typing:no:bad.jazz) exit 0 ;;
 *:no:bad.jazz) printf '"bad.jazz", line 4 (2-7):\ntyping error: planted\n' >&2; exit 1 ;;
+annotation:no:bare.jazz) printf '"bare.jazz", line 2 (9-10):\nconstant type checker: a has type secret it needs to be public\n' >&2; exit 1 ;;
 typing:no:bare.jazz) printf '"bare.jazz", line 1 (0-1):\ntyping error: planted\n' >&2; exit 1 ;;
 *:no:bare.jazz) printf '"bare.jazz", line 1 (0) to line 3 (1):\nconstant type checker: export functions should be fully annotated\n' >&2; exit 1 ;;
 esac
@@ -890,7 +898,9 @@ let selftest_run () =
   expect_that "run: a planted message is seen"
     (run "message" = [ "fail.jazz/ct" ]);
   expect_that "run: a typing difference is seen both ways"
-    (run "typing" = [ "bad.jazz/typing"; "bare.jazz/typing" ])
+    (run "typing" = [ "bad.jazz/typing"; "bare.jazz/typing" ]);
+  expect_that "run: a checker error on a program with no signature is seen"
+    (run "annotation" = [ "bare.jazz/typing" ])
 
 let selftest () =
   selftest_reader ();
