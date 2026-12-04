@@ -192,12 +192,14 @@ jobs:
         with:
           path: ${{ runner.temp }}/assets
 
+      - name: Restore the execute bit
+        run: find "$RUNNER_TEMP/assets" -type f -name 'jasmin-lsp-*' ! -name '*.sha256' -exec chmod 755 {} +
+
       - name: Validate the VS Code extension
         working-directory: editor/code
         env:
           JASMIN_LSP: ${{ runner.temp }}/assets/linux-x86_64/jasmin-lsp-${{ inputs.version }}-linux-x86_64
         run: |
-          chmod 755 "$JASMIN_LSP"
           pnpm install --frozen-lockfile
           pnpm run validate
 
