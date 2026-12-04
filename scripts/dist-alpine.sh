@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-apk add --no-cache build-base musl-dev gmp-dev pkgconf \
+apk add --no-cache build-base musl-dev gmp-dev pkgconf bash \
 	opam tar bzip2 curl git ca-certificates coreutils
 apk info -v
 
